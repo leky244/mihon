@@ -9,6 +9,7 @@
 
 # Audio
 *.ogg binary
+*.bin binary
 
 # Images
 *.webp binary

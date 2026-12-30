@@ -1,0 +1,12 @@
+Voice of experience mode
+
+pronunciation_en_us.tsv
+  Adapted from https://github.com/hexgrad/misaki (us_gold.json and us_silver.json)
+  Copyright hexgrad and the misaki contributors, Apache License 2.0
+  Changes: merged into one sorted list in lower case, with only the default pronunciation of each word.
+
+am_fenrir.bin
+  From https://huggingface.co/hexgrad/Kokoro-82M, as packaged in kokoro-js 1.2.1
+  Copyright hexgrad, Apache License 2.0
+
+The speech model, Kokoro-82M, is downloaded by the app and is under the Apache License 2.0 as well.

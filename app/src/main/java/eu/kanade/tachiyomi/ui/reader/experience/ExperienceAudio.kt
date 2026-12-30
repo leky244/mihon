@@ -13,6 +13,12 @@ import android.provider.DocumentsContract
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.util.Locale
@@ -89,6 +95,12 @@ class ExperienceAudio(context: Context) {
     private var speechSession = 0
     private var chunks = emptyList<Chunk>()
     private var speechCallback: ((Boolean) -> Unit)? = null
+
+    private val scope = MainScope()
+    private var neuralSpeech: Job? = null
+
+    /** Reads instead of the phone's own voice while it is set and ready. */
+    var neuralVoice: NeuralVoice? = null
 
     /** True from [speak] until everything has been read, has failed or has been stopped. */
     var isSpeaking = false
@@ -190,6 +202,11 @@ class ExperienceAudio(context: Context) {
         mainHandler.removeCallbacks(unduck)
         ducked = true
         startFades()
+        val voice = neuralVoice?.takeIf { it.state.value == NeuralVoice.State.Ready }
+        if (voice == null) speakWithPhoneVoice() else speakWith(voice, texts, session)
+    }
+
+    private fun speakWithPhoneVoice() {
         when {
             tts == null -> createTts()
             ttsReady -> enqueueSpeech()
@@ -197,9 +214,30 @@ class ExperienceAudio(context: Context) {
         }
     }
 
+    private fun speakWith(voice: NeuralVoice, texts: List<String>, session: Int) {
+        neuralSpeech = scope.launch {
+            try {
+                texts.forEachIndexed { index, text ->
+                    if (index > 0) delay(PAUSE_MS)
+                    voice.say(text)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, e) { "Neural voice failed, the phone's voice reads instead" }
+                neuralVoice = null
+                if (session == speechSession) speakWithPhoneVoice()
+                return@launch
+            }
+            finishSpeech(session, true)
+        }
+    }
+
     /** Stops reading. The completion callback of the interrupted [speak] is not called. */
     fun stopSpeaking() {
         speechSession++
+        neuralSpeech?.cancel()
+        neuralSpeech = null
         chunks = emptyList()
         speechCallback = null
         isSpeaking = false
@@ -219,6 +257,7 @@ class ExperienceAudio(context: Context) {
         releasePlayers()
         playlist = emptyList()
         shutdownTts()
+        scope.cancel()
         executor.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
     }

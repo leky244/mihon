@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -24,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,8 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.presentation.core.util.collectAsState
 
 private class LoadedPage(val page: ReaderPage, val attempt: Int, val result: Result<PageContent>)
+
+private class PageBubbles(val pageIndex: Int, val bubbles: List<String>)
 
 private class PageText(val content: PageContent, val bubblesByPanel: List<List<String>>)
 
@@ -112,14 +116,20 @@ fun ExperienceScreen(
     val folderPreference = remember { preferences.getString("experience_music_folder", "") }
     val musicPreference = remember { preferences.getBoolean("experience_music", true) }
     val readAloudPreference = remember { preferences.getBoolean("experience_read_aloud", false) }
+    val neuralVoicePreference = remember { preferences.getBoolean("experience_neural_voice", true) }
+    val voiceOfferedPreference = remember { preferences.getBoolean("experience_neural_voice_offered", false) }
     val folder by folderPreference.collectAsState()
     val musicOn by musicPreference.collectAsState()
     val readAloud by readAloudPreference.collectAsState()
+    val usesNeuralVoice by neuralVoicePreference.collectAsState()
 
     val audio = remember { ExperienceAudio(context.applicationContext) }
     val moodTracker = remember { MoodTracker() }
     val textReader = remember { PageTextReader() }
     val lookup = remember { WordLookup(networkHelper.client) }
+    val neuralVoice = remember { NeuralVoice(context.applicationContext, networkHelper.client) }
+    val voiceState by neuralVoice.state.collectAsState()
+    var offersVoice by remember { mutableStateOf(false) }
 
     // The chapter it was opened on starts where the reader was, later ones at the beginning
     val openedPages = remember { pages }
@@ -137,6 +147,7 @@ fun ExperienceScreen(
     // The page after the current one, prepared while that is being read
     val preparedPages = remember(pages) { mutableMapOf<Int, LoadedPage>() }
     val preparedTexts = remember(pages) { mutableMapOf<PageContent, PageText>() }
+    var preparedBubbles by remember(pages) { mutableStateOf<PageBubbles?>(null) }
 
     val loaded by produceState<LoadedPage?>(null, pages, pageIndex, attempt) {
         val target = pageIndex
@@ -179,7 +190,9 @@ fun ExperienceScreen(
         preparedTexts.clear()
         preparedPages[nextIndex] = nextPage
         val nextContent = nextPage.result.getOrNull() ?: return@LaunchedEffect
-        preparedTexts[nextContent] = textReader.readBubbles(nextContent, rightToLeft)
+        val nextText = textReader.readBubbles(nextContent, rightToLeft)
+        preparedTexts[nextContent] = nextText
+        preparedBubbles = PageBubbles(nextIndex, nextText.bubblesByPanel.flatten())
     }
 
     fun next() {
@@ -240,6 +253,7 @@ fun ExperienceScreen(
             audio.release()
             textReader.close()
             lookup.close()
+            neuralVoice.close()
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { inForeground = true }
@@ -249,7 +263,27 @@ fun ExperienceScreen(
         if (musicOn && inForeground) audio.play() else audio.pause()
     }
 
-    val isReading = readAloud && inForeground && selectedWord == null
+    LaunchedEffect(readAloud) {
+        if (readAloud && voiceState == NeuralVoice.State.Missing && !voiceOfferedPreference.get()) offersVoice = true
+    }
+    LaunchedEffect(usesNeuralVoice) { audio.neuralVoice = neuralVoice.takeIf { usesNeuralVoice } }
+    LaunchedEffect(text, panelIndex, readAloud, usesNeuralVoice, voiceState, preparedBubbles) {
+        if (!readAloud || !usesNeuralVoice || voiceState != NeuralVoice.State.Ready) return@LaunchedEffect
+        val onThisPage = text?.bubblesByPanel?.drop(panelIndex)?.flatten().orEmpty()
+        val onNextPage = preparedBubbles?.takeIf { it.pageIndex == pageIndex + 1 }?.bubbles.orEmpty()
+        neuralVoice.prepare(onThisPage + onNextPage)
+    }
+    val isDownloadingVoice = voiceState is NeuralVoice.State.Downloading
+    var wasDownloadingVoice by remember { mutableStateOf(false) }
+    LaunchedEffect(isDownloadingVoice) {
+        if (wasDownloadingVoice && voiceState == NeuralVoice.State.Ready) context.toast("Lepší hlas je připravený")
+        if (wasDownloadingVoice && voiceState == NeuralVoice.State.Failed) {
+            context.toast("Hlas se nepodařilo stáhnout. Zkus to znovu v nabídce Víc.")
+        }
+        wasDownloadingVoice = isDownloadingVoice
+    }
+
+    val isReading = readAloud && inForeground && selectedWord == null && !offersVoice
     // With reading on, the pages play by themselves; an open word dialog pauses them
     LaunchedEffect(text, panelIndex, isReading) {
         audio.stopSpeaking()
@@ -325,7 +359,21 @@ fun ExperienceScreen(
                     audio.setMusicFolder(null)
                     if (musicOn) audio.play()
                 },
+                voiceState = voiceState,
+                usesNeuralVoice = usesNeuralVoice,
+                onDownloadVoice = neuralVoice::download,
+                onToggleNeuralVoice = { neuralVoicePreference.set(!usesNeuralVoice) },
                 onClose = onClose,
+            )
+        }
+
+        if (offersVoice) {
+            VoiceOffer(
+                onAnswer = { accepted ->
+                    offersVoice = false
+                    voiceOfferedPreference.set(true)
+                    if (accepted) neuralVoice.download()
+                },
             )
         }
 
@@ -342,6 +390,22 @@ fun ExperienceScreen(
             )
         }
     }
+}
+
+@Composable
+private fun VoiceOffer(onAnswer: (accepted: Boolean) -> Unit) {
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text("Stáhnout lepší hlas?") },
+        text = {
+            Text(
+                "Zní přirozeněji a líp vyslovuje jména. Stáhne se jednou, má 92 MB a pak čte i bez internetu. " +
+                    "Než bude připravený, čte hlas z mobilu.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { onAnswer(true) }) { Text("Stáhnout") } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text("Teď ne") } },
+    )
 }
 
 /** Appears only when loading takes a while, so quick page changes don't flicker. */
@@ -375,6 +439,10 @@ private fun ControlBar(
     onPickMusicFolder: () -> Unit,
     onNextTrack: () -> Unit,
     onUseBuiltInMusic: () -> Unit,
+    voiceState: NeuralVoice.State,
+    usesNeuralVoice: Boolean,
+    onDownloadVoice: () -> Unit,
+    onToggleNeuralVoice: () -> Unit,
     onClose: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -406,6 +474,15 @@ private fun ControlBar(
                 if (hasOwnMusic) {
                     MenuItem("Další skladba", onNextTrack)
                     MenuItem("Vestavěná hudba", onUseBuiltInMusic)
+                }
+                when (voiceState) {
+                    is NeuralVoice.State.Downloading -> MenuItem("Hlas se stahuje: ${voiceState.percent} %", onClick = {
+                    })
+                    NeuralVoice.State.Ready -> MenuItem(
+                        if (usesNeuralVoice) "Číst hlasem z mobilu" else "Číst lepším hlasem",
+                        onToggleNeuralVoice,
+                    )
+                    else -> MenuItem("Stáhnout lepší hlas (92 MB)", onDownloadVoice)
                 }
             }
         }

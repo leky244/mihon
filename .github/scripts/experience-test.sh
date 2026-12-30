@@ -15,6 +15,10 @@ SEL_CLOSE='^Zavřít$'
 SEL_MUSIC='^Hudba'
 SEL_READING='^Čtení'
 SEL_IS_ON='ano$'
+SEL_VOICE_DECLINE='^Teď ne$'
+SEL_READING_ON='^Čtení: ano$'
+SEL_MORE='^Víc$'
+SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
 SEL_COUNTER='^%s ?/ ?%s$' # printf format: page, number of pages
 SEL_WORD_DIALOG='^Tohle znám$'
 SEL_WORD_DEFINITION='^[a-z ]+: .'
@@ -351,8 +355,11 @@ reading() {
     local step stopped_at
     open_test_screen 3
     SPOKEN=''
-    toggle 'the reading button' "$SEL_READING"
-    is_on || fail 'Reading was on before it was turned on'
+    tap_label 20 'the reading button' "$SEL_READING"
+    wait_for 15 'the offer of a better voice' see "$SEL_VOICE_DECLINE"
+    snap voice-offer
+    tap_found
+    wait_for 15 'reading to be on' see "$SEL_READING_ON"
     # To the next panel, then onto the next page
     for step in $((CURRENT + 1)) $((CURRENT + 3)); do
         if ! until_true 120 reading_reached "$step"; then
@@ -371,6 +378,29 @@ reading() {
     PAGE=''
     expect_panel "$stopped_at"
     snap stopped
+}
+
+voice_download_ended() {
+    log_has 'Neural voice (downloaded|could not be downloaded)'
+}
+
+better_voice() {
+    open_test_screen 1
+    SPOKEN=''
+    tap_label 20 'the menu' "$SEL_MORE"
+    tap_label 20 'the download of the voice' "$SEL_VOICE_DOWNLOAD"
+    wait_for 600 'the download to end' voice_download_ended
+    log_has 'Neural voice downloaded' || fail 'The voice could not be downloaded'
+    snap downloaded
+    toggle 'the reading button' "$SEL_READING"
+    is_on || fail 'Reading was on before it was turned on'
+    wait_for 300 'the first panel to be read' reading_reached 1
+    wait_for 300 'the next page to be read' reading_reached 4
+    log_has 'Neural voice made' || fail 'The better voice did not read'
+    ! log_has 'Neural voice failed' || fail 'The better voice failed'
+    [[ -n $SPOKEN ]] || warn 'The better voice was not heard'
+    toggle 'the reading button' "$SEL_READING"
+    snap read
 }
 
 # There and back within a page and across two pages
@@ -524,6 +554,7 @@ run_section strip strip_and_unreadable_page
 run_section closing closing
 # Last, because the screen remembers that reading was on if this fails half way
 run_section reading reading
+run_section better-voice better_voice
 run_section main-screen main_screen
 
 cat "$OUT/summary.md"
@@ -543,6 +574,7 @@ if [[ -n ${GITHUB_ACTIONS:-} ]]; then
     annotate Summary < "$OUT/summary.md"
     annotate Steps < <(tail -n 150 "$OUT/steps.txt")
     annotate Crashes < <(adb logcat -b crash -d < /dev/null)
+    annotate Voice < <(grep 'Neural voice' "$LOGCAT" | tail -n 40)
     annotate Device < "$OUT/device.txt"
     annotate App < <(grep -E ' [EW] .*(app\.mihon|Experience|TextToSpeech|mlkit|MediaPlayer)' "$LOGCAT" | tail -n 60)
 fi
