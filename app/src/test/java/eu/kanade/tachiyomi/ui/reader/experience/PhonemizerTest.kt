@@ -49,6 +49,30 @@ class PhonemizerTest {
     }
 
     @Test
+    fun `growls are not spelled out but acronyms are`() {
+        assertEquals("ɡˈɜɹː! ˈʌŋ! kˈɜɹʃ!", phonemizer.phonemize("GRRR! Nngh! Krrsh!"))
+        assertEquals("sˌisˌiʤˈi", phonemizer.phonemize("CCG"))
+        assertEquals("ˌɛfbˌiˈI", phonemizer.phonemize("FBI"))
+        assertEquals("ði ˌɑɹˌɛskˈA", phonemizer.phonemize("the RSK"))
+    }
+
+    @Test
+    fun `words with two pronunciations depend on their neighbours`() {
+        assertEquals("ju lˈɪv hˈɪɹ", phonemizer.phonemize("You live here"))
+        assertEquals("klˈOz ðə dˈɔɹ", phonemizer.phonemize("Close the door"))
+        assertEquals("ɪts klˈOs", phonemizer.phonemize("It's close"))
+        assertEquals("ˌIv ɹˈɛd ɪt", phonemizer.phonemize("I've read it"))
+        assertEquals("nˈO jˈus", phonemizer.phonemize("No use"))
+    }
+
+    @Test
+    fun `rare contractions are said as one word`() {
+        assertEquals("kʊdəv", phonemizer.phonemize("could've"))
+        assertEquals("ðɛɹd", phonemizer.phonemize("there'd"))
+        assertEquals("ðætəl", phonemizer.phonemize("that'll"))
+    }
+
+    @Test
     fun `numbers are said in words`() {
         val words = phonemizer.phonemize("one thousand two hundred thirty four")
         assertEquals(words, phonemizer.phonemize("1,234"))
