@@ -20,6 +20,7 @@ SEL_READING_ON='^Čtení: ano$'
 SEL_MORE='^Víc$'
 SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
 SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
+SEL_PANELS='^Hledání oken: [0-9]+ ms na stránku$'
 SEL_DETECTION='^Hledání bublin: [0-9]+ ms na stránku$'
 SEL_COUNTER='^%s ?/ ?%s$' # printf format: page, number of pages
 SEL_WORD_DIALOG='^Tohle znám$'
@@ -386,21 +387,27 @@ voice_download_ended() {
     log_has 'Neural voice (downloaded|could not be downloaded)'
 }
 
-bubble_detector_ended() {
-    log_has 'Bubble detector (ready|could not be downloaded)'
+detectors_ended() {
+    log_has 'Bubble detector (ready|could not be downloaded)' &&
+        log_has 'Panel finder (ready|could not be downloaded)'
 }
 
 # The download starts by itself, but the pages opened before it ends are read without it
 bubbles() {
     open_test_screen 1
-    wait_for 300 'the bubble detector' bubble_detector_ended
+    wait_for 300 'the detectors' detectors_ended
     log_has 'Bubble detector ready' || fail 'The bubble detector could not be downloaded'
+    log_has 'Panel finder ready' || fail 'The panel finder could not be downloaded'
     open_test_screen 1
     wait_for 120 'two pages to be checked' log_has 'Bubble check' 2
-    wait_for 60 'bubbles to be found' log_has 'Bubble detector took .* bubbles \[PageRect'
+    wait_for 60 'bubbles to be found' log_has 'Bubble detector took .*bubbles=\[PageRect'
+    wait_for 60 'panels to be found' log_has 'Panel finder took .*panels=\[PageRect'
+    ! log_has 'Panel finder failed' || fail 'The panel finder failed'
     ! log_has 'Bubble detector failed' || fail 'The bubble detector failed'
     tap_label 20 'the menu' "$SEL_MORE"
     wait_for 20 'the time it took' see "$SEL_DETECTION"
+    log "${FOUND#* * }"
+    see "$SEL_PANELS" || fail 'The time to find panels is not shown'
     log "${FOUND#* * }"
     snap checked
 }
@@ -603,6 +610,7 @@ if [[ -n ${GITHUB_ACTIONS:-} ]]; then
     annotate Crashes < <(adb logcat -b crash -d < /dev/null)
     annotate Voice < <(grep 'Neural voice' "$LOGCAT" | tail -n 40)
     annotate Bubbles < <(grep -E 'Bubble (detector|check)' "$LOGCAT" | head -n 60)
+    annotate Panels < <(grep -E 'Panel finder' "$LOGCAT" | head -n 60)
     annotate Device < "$OUT/device.txt"
     annotate App < <(grep -E ' [EW] .*(app\.mihon|Experience|TextToSpeech|mlkit|MediaPlayer)' "$LOGCAT" | tail -n 60)
 fi

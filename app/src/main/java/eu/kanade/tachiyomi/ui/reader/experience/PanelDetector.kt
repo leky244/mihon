@@ -16,6 +16,14 @@ object PanelDetector {
     /** Pages are analysed in blocks of pixels so that there are at most this many of them per page. */
     private const val MAX_PAGE_CELLS = 1_100_000
 
+    /** Whether an image is a long strip, which is cut to pieces instead of into panels. */
+    fun isStrip(width: Int, height: Int): Boolean = height >= width * STRIP_RATIO
+
+    /** Puts [panels] of a page in the order in which they are read. */
+    fun sort(panels: List<PageRect>, width: Int, height: Int, rightToLeft: Boolean): List<PageRect> {
+        return ReadingOrder(rightToLeft).sortPage(panels, width, height)
+    }
+
     /**
      * @param pixels ARGB pixels in row-major order.
      * @return panels in reading order, never empty. A page without detectable panels yields a
@@ -25,7 +33,7 @@ object PanelDetector {
         require(width > 0 && height > 0) { "Page size must be positive" }
         require(pixels.size.toLong() >= width.toLong() * height) { "Not enough pixels for the page size" }
 
-        if (height >= width * STRIP_RATIO) return StripCutter(pixels, width, height).pieces()
+        if (isStrip(width, height)) return StripCutter(pixels, width, height).pieces()
 
         val pages = if (width > height) 2 else 1
         var scale = 1

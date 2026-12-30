@@ -10,7 +10,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.InputStream
+import kotlin.math.abs
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A decoded page ready to be shown panel by panel.
@@ -19,8 +23,13 @@ import java.io.InputStream
  */
 class PageContent(val bitmap: Bitmap, val panels: List<PageRect>, val darkness: Float)
 
-/** Downloads [page] if needed, decodes it and finds its panels. */
-suspend fun loadPageContent(page: ReaderPage, rightToLeft: Boolean): PageContent {
+/** Downloads [page] if needed, decodes it and finds its panels. Pages loaded [ahead] can take longer. */
+suspend fun loadPageContent(
+    page: ReaderPage,
+    rightToLeft: Boolean,
+    panelFinder: PanelFinder,
+    ahead: Boolean,
+): PageContent {
     awaitImage(page)
     return withContext(Dispatchers.Default) {
         val bitmap = decode(checkNotNull(page.stream) { "Page has no image" })
@@ -28,10 +37,43 @@ suspend fun loadPageContent(page: ReaderPage, rightToLeft: Boolean): PageContent
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         PageContent(
             bitmap = bitmap,
-            panels = PanelDetector.detect(pixels, bitmap.width, bitmap.height, rightToLeft),
+            panels = findPanels(bitmap, pixels, rightToLeft, panelFinder, if (ahead) 10.seconds else 1.5.seconds),
             darkness = darkness(pixels),
         )
     }
+}
+
+private suspend fun findPanels(
+    bitmap: Bitmap,
+    pixels: IntArray,
+    rightToLeft: Boolean,
+    panelFinder: PanelFinder,
+    maxWait: Duration,
+): List<PageRect> {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (PanelDetector.isStrip(width, height)) return PanelDetector.detect(pixels, width, height, rightToLeft)
+
+    val detection = panelFinder.start(bitmap)
+    val (measured, detected) = try {
+        val panels = PanelDetector.detect(pixels, width, height, rightToLeft)
+        panels to withTimeoutOrNull(maxWait) { detection.await() }
+    } finally {
+        detection.cancel()
+    }
+    if (detected == null) return measured
+    val panels = PanelBoxes.combine(detected, measured, width, height) { hasContent(pixels, width, it) }
+    return PanelDetector.sort(panels, width, height, rightToLeft)
+}
+
+/** Whether [area] is more than plain paper with specks. */
+private fun hasContent(pixels: IntArray, width: Int, area: PageRect): Boolean {
+    val step = maxOf(1, area.width / CONTENT_SAMPLES)
+    val shades = (area.top..<area.bottom step step).flatMap { y ->
+        (area.left..<area.right step step).map { x -> (pixels[y * width + x] shr 8) and 0xFF }
+    }
+    val paper = shades.sorted()[shades.size / 2]
+    return shades.count { abs(it - paper) > CONTENT_CONTRAST } * 20 > shades.size
 }
 
 private suspend fun awaitImage(page: ReaderPage) = coroutineScope {
@@ -85,3 +127,5 @@ private fun darkness(pixels: IntArray): Float {
 private const val MAX_PIXELS = 16_000_000L
 private const val DARKNESS_SAMPLES = 20_000
 private const val DARK_THRESHOLD = 60
+private const val CONTENT_SAMPLES = 100
+private const val CONTENT_CONTRAST = 60

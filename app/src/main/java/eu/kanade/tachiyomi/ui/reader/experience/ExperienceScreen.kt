@@ -65,9 +65,15 @@ private class PageBubbles(val pageIndex: Int, val bubbles: List<String>)
 
 private class PageText(val content: PageContent, val bubblesByPanel: List<List<String>>)
 
-private suspend fun loadPage(page: ReaderPage, attempt: Int, rightToLeft: Boolean): LoadedPage {
+private suspend fun loadPage(
+    page: ReaderPage,
+    attempt: Int,
+    rightToLeft: Boolean,
+    panelFinder: PanelFinder,
+    ahead: Boolean,
+): LoadedPage {
     val result = try {
-        Result.success(loadPageContent(page, rightToLeft))
+        Result.success(loadPageContent(page, rightToLeft, panelFinder, ahead))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -133,6 +139,8 @@ fun ExperienceScreen(
     val textReader = remember {
         BubbleTextReader(BubbleDetector(context.applicationContext, networkHelper.client), loadedVocabulary)
     }
+    val panelFinder = remember { PanelFinder(context.applicationContext, networkHelper.client) }
+    val panelDuration by panelFinder.duration.collectAsState()
     val detectionDuration by textReader.detectionDuration.collectAsState()
     val lookup = remember { WordLookup(networkHelper.client) }
     val neuralVoice = remember { NeuralVoice(context.applicationContext, networkHelper.client) }
@@ -161,7 +169,7 @@ fun ExperienceScreen(
     val loaded by produceState<LoadedPage?>(null, pages, pageIndex, attempt) {
         val target = pageIndex
         val result = preparedPages.remove(target)?.takeIf { it.result.isSuccess }
-            ?: loadPage(pages[target], attempt, rightToLeft)
+            ?: loadPage(pages[target], attempt, rightToLeft, panelFinder, ahead = false)
         panelIndex = if (openAtEnd) (result.result.getOrNull()?.panels?.lastIndex ?: 0) else 0
         value = LoadedPage(result.page, attempt, result.result)
     }
@@ -195,7 +203,7 @@ fun ExperienceScreen(
         audio.setMood(moodTracker.next(pageBubbles, text.content.darkness, text.content.panels.size))
         val nextIndex = pageIndex + 1
         if (nextIndex > pages.lastIndex) return@LaunchedEffect
-        val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft)
+        val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft, panelFinder, ahead = true)
         preparedPages.clear()
         preparedTexts.clear()
         preparedPages[nextIndex] = nextPage
@@ -262,6 +270,7 @@ fun ExperienceScreen(
         onDispose {
             audio.release()
             textReader.close()
+            panelFinder.close()
             lookup.close()
             neuralVoice.close()
         }
@@ -274,6 +283,7 @@ fun ExperienceScreen(
     }
 
     LaunchedEffect(Unit) { textReader.prepare() }
+    LaunchedEffect(Unit) { panelFinder.prepare() }
 
     LaunchedEffect(readAloud) {
         if (readAloud && voiceState == NeuralVoice.State.Missing && !voiceOfferedPreference.get()) offersVoice = true
@@ -374,6 +384,7 @@ fun ExperienceScreen(
                 voiceState = voiceState,
                 voiceSpeed = voiceSpeed,
                 detectionDuration = detectionDuration,
+                panelDuration = panelDuration,
                 usesNeuralVoice = usesNeuralVoice,
                 onDownloadVoice = neuralVoice::download,
                 onToggleNeuralVoice = { neuralVoicePreference.set(!usesNeuralVoice) },
@@ -456,6 +467,7 @@ private fun ControlBar(
     voiceState: NeuralVoice.State,
     voiceSpeed: Float?,
     detectionDuration: Long?,
+    panelDuration: Long?,
     usesNeuralVoice: Boolean,
     onDownloadVoice: () -> Unit,
     onToggleNeuralVoice: () -> Unit,
@@ -506,6 +518,7 @@ private fun ControlBar(
                     else -> MenuItem("Stáhnout lepší hlas (92 MB)", onDownloadVoice)
                 }
                 if (voiceSpeed != null) Note(describeSpeed(voiceSpeed))
+                if (panelDuration != null) Note("Hledání oken: $panelDuration ms na stránku")
                 if (detectionDuration != null) Note("Hledání bublin: $detectionDuration ms na stránku")
             }
         }

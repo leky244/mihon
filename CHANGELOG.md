@@ -15,6 +15,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Add a "Prožít" reading mode that goes panel by panel with music, read aloud and word help
   - Read aloud with a more natural voice, which can be downloaded in "Prožít"
   - Correct badly recognised words in "Prožít" and stop spelling out growls and spaced out lettering
+  - Find the panels of more kinds of manga in "Prožít" with a small model on the phone
   - Find speech bubbles with a small model on the phone in "Prožít" and read unclear ones again
   - Show in the "Víc" menu of "Prožít" how fast the phone makes the more natural voice and finds bubbles
 - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
