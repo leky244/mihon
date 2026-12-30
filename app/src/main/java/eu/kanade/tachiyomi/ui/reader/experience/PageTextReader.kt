@@ -42,6 +42,23 @@ class PageTextReader : Closeable {
         }
     }
 
+    /** Reads only [area] of a page, enlarged. */
+    suspend fun readEnlarged(bitmap: Bitmap, area: PageRect): List<TextBlock> = withContext(Dispatchers.Default) {
+        val part = Bitmap.createBitmap(bitmap, area.left, area.top, area.width, area.height)
+        val scale = (ENLARGED_SIZE / maxOf(area.width, area.height)).coerceIn(2, 4)
+        val enlarged = part.scale(area.width * scale, area.height * scale)
+        recognizer.process(InputImage.fromBitmap(enlarged, 0)).awaitResult().textBlocks.mapNotNull { block ->
+            val box = block.boundingBox ?: return@mapNotNull null
+            val bounds = PageRect(
+                left = area.left + box.left / scale,
+                top = area.top + box.top / scale,
+                right = area.left + box.right / scale,
+                bottom = area.top + box.bottom / scale,
+            )
+            TextBlock(block.text, bounds)
+        }
+    }
+
     /**
      * Long strips (webtoons) are read in overlapping tiles so that the text stays large enough to recognise.
      * Each tile only keeps the blocks centred in its own part, which removes duplicates from the overlaps.
@@ -97,5 +114,6 @@ class PageTextReader : Closeable {
         const val TILE_HEIGHT = 2048
         const val TILE_OVERLAP = 320
         const val SMALL_PAGE_WIDTH = 1000
+        const val ENLARGED_SIZE = 1200
     }
 }

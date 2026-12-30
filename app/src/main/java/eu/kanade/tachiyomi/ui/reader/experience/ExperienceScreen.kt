@@ -77,10 +77,9 @@ private suspend fun loadPage(page: ReaderPage, attempt: Int, rightToLeft: Boolea
     return LoadedPage(page, attempt, result)
 }
 
-private suspend fun PageTextReader.readBubbles(content: PageContent, rightToLeft: Boolean): PageText {
+private suspend fun BubbleTextReader.readBubbles(content: PageContent, rightToLeft: Boolean): PageText {
     val bubblesByPanel = try {
-        val blocks = read(content.bitmap)
-        withContext(Dispatchers.Default) { BubbleReader.read(blocks, content.panels, rightToLeft) }
+        read(content, rightToLeft)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -126,7 +125,10 @@ fun ExperienceScreen(
 
     val audio = remember { ExperienceAudio(context.applicationContext) }
     val moodTracker = remember { MoodTracker() }
-    val textReader = remember { PageTextReader() }
+    val loadedVocabulary = remember { CompletableDeferred<Vocabulary>() }
+    val textReader = remember {
+        BubbleTextReader(BubbleDetector(context.applicationContext, networkHelper.client), loadedVocabulary)
+    }
     val lookup = remember { WordLookup(networkHelper.client) }
     val neuralVoice = remember { NeuralVoice(context.applicationContext, networkHelper.client) }
     val voiceState by neuralVoice.state.collectAsState()
@@ -171,6 +173,7 @@ fun ExperienceScreen(
 
     val vocabulary by produceState<Vocabulary?>(null) {
         value = withContext(Dispatchers.IO) { loadVocabulary(context, preferences) }
+            .also { loadedVocabulary.complete(it) }
     }
 
     val panel = content?.panels?.getOrNull(panelIndex)
@@ -264,6 +267,8 @@ fun ExperienceScreen(
     LaunchedEffect(musicOn, inForeground) {
         if (musicOn && inForeground) audio.play() else audio.pause()
     }
+
+    LaunchedEffect(Unit) { textReader.prepare() }
 
     LaunchedEffect(readAloud) {
         if (readAloud && voiceState == NeuralVoice.State.Missing && !voiceOfferedPreference.get()) offersVoice = true

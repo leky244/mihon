@@ -86,6 +86,28 @@ class Vocabulary(
         return result.values.toList()
     }
 
+    /** The words of [text] as written, without stutters and with words split across lines joined. */
+    fun findWords(text: String): List<String> {
+        val joined = text.replace('\u2019', '\'').replace('\u2018', '\'').replace(LINE_BREAK_HYPHEN, "-")
+        return WORD_WITH_DIGITS.findAll(joined)
+            .flatMap { splitCompound(it.value) }
+            .map { it.lowercase(Locale.ROOT) }
+            .filter { it.length >= 3 }
+            .toList()
+    }
+
+    /** Whether the lowercase [word] exists as far as the list knows, no matter how rare it is. */
+    fun isListed(word: String): Boolean {
+        val whole = if (word.endsWith("in'")) word.dropLast(1) + "g" else word.trimEnd('\'')
+        val contraction = CONTRACTIONS.firstOrNull { whole.endsWith(it) }.orEmpty()
+        // "I'll", but also "can't", which leaves "ca"
+        if (contraction.isNotEmpty() && whole.length - contraction.length < 3) return true
+        val shortened = listOf(whole, whole.replace(REPEATED, "$1"), whole.replace(REPEATED, "$1$1"))
+        return (shortened + whole.dropLast(contraction.length)).any { form ->
+            form in ranks || form in IGNORED || form in IRREGULAR || baseForm(form) != null
+        }
+    }
+
     fun markKnown(lemma: String) = knownWords.add(lemma.lowercase(Locale.ROOT))
 
     fun unmarkKnown(lemma: String) = knownWords.remove(lemma.lowercase(Locale.ROOT))
@@ -175,6 +197,9 @@ class Vocabulary(
         private const val RARE_RANK = 20000
 
         private val TOKEN = Regex("""\p{L}+(?:['-]\p{L}+)*'?""")
+
+        /** Letters taken for digits, as in "TH1S", are part of the word, but "20TH" isn't one. */
+        private val WORD_WITH_DIGITS = Regex("""(?<![\p{L}\p{N}])\p{L}[\p{L}\p{N}]*(?:['-]\p{L}[\p{L}\p{N}]*)*'?""")
         private val LINE_BREAK_HYPHEN = Regex("""(?<=\p{L})-[ \t]*\r?\n\s*(?=\p{L})""")
         private val TITLE = Regex("""\b(?:mr|mrs|ms|dr)\.\s*$""", RegexOption.IGNORE_CASE)
         private val REPEATED = Regex("""(.)\1{2,}""")

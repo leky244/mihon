@@ -393,4 +393,36 @@ class BubbleReaderTest {
 
         assertEquals(listOf("treachery", "unforgivable"), vocabulary.findHardWords(sentence).map { it.lemma })
     }
+
+    @Test
+    fun `lines in different balloons stay apart even when close`() {
+        val upper = block("WAIT FOR", "ME HERE", centreX = 300, top = 100)
+        val lower = block("NO I AM", "COMING TOO", centreX = 300, top = 150)
+        val balloons = listOf(PageRect(200, 90, 400, 148), PageRect(200, 148, 400, 210))
+
+        val separate = BubbleReader.read(listOf(upper, lower), listOf(page), true, balloons).single()
+
+        assertEquals(listOf("Wait for me here", "No I am coming too"), separate)
+        assertEquals(1, readPage(listOf(upper, lower)).size)
+    }
+
+    @Test
+    fun `a block across two balloons is split`() {
+        val both = block("WAIT FOR ME", "NOT TODAY", centreX = 300, top = 100)
+        val balloons = listOf(PageRect(200, 80, 400, 122), PageRect(200, 122, 400, 160))
+
+        val bubbles = BubbleReader.read(listOf(both), listOf(page), true, balloons).single()
+
+        assertEquals(listOf("Wait for me", "Not today"), bubbles)
+    }
+
+    @Test
+    fun `widely spaced lines in one balloon belong together`() {
+        val blocks = bubble("I WILL", "BE THERE", centreX = 300, top = 100, gap = 32)
+
+        val bubbles = BubbleReader.read(blocks, listOf(page), true, listOf(PageRect(200, 80, 400, 200))).single()
+
+        assertEquals(listOf("I will be there"), bubbles)
+        assertEquals(2, readPage(blocks).size)
+    }
 }

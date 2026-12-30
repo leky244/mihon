@@ -26,17 +26,29 @@ object BubbleReader {
     /** Lettering in one bubble varies less in height than this, sound effects are usually larger. */
     private const val MAX_HEIGHT_RATIO = 1.8
 
+    /** Largest gap between lines that were seen in the same bubble. */
+    private const val MAX_GAP_IN_BALLOON = 2.0
+
     /** Usual space between lines, to work out the text height of a block with several lines. */
     private const val TYPICAL_LINE_GAP = 0.25
 
     /** Bubbles whose tops or centres are closer than this are read sideways instead of top to bottom. */
     private const val SAME_LEVEL_DISTANCE = 2.0
 
-    /** For each of [panels], the text of its speech bubbles in reading order, one cleaned string per bubble. */
-    fun read(blocks: List<TextBlock>, panels: List<PageRect>, rightToLeft: Boolean): List<List<String>> {
+    /**
+     * For each of [panels], the text of its speech bubbles in reading order, one cleaned string per bubble.
+     *
+     * @param balloons where bubbles were seen, as far as it is known.
+     */
+    fun read(
+        blocks: List<TextBlock>,
+        panels: List<PageRect>,
+        rightToLeft: Boolean,
+        balloons: List<PageRect> = emptyList(),
+    ): List<List<String>> {
         if (panels.isEmpty()) return emptyList()
 
-        val bubbles = findBubbles(blocks, panels).groupBy { bubble -> findPanel(bubble.bounds, panels) }
+        val bubbles = findBubbles(blocks, panels, balloons).groupBy { bubble -> findPanel(bubble.bounds, panels) }
         return panels.indices.map { index ->
             sortForReading(bubbles[index].orEmpty(), rightToLeft).mapNotNull { SpeechText.clean(it.text) }
         }
@@ -47,29 +59,37 @@ object BubbleReader {
     }
 
     /** One line, or the parts of it that were recognised separately. */
-    private class Row(val lines: List<Line>, panels: List<PageRect>) {
+    private class Row(val lines: List<Line>, panels: List<PageRect>, balloons: List<PageRect>) {
         val bounds = enclose(lines.map { it.bounds })
         val textHeight = lines.maxOf { it.bounds.height }.coerceAtLeast(1)
         val isPunctuation = lines.all { it.isPunctuation }
 
         /** The panel it is in, or null if it reaches over the edge. */
         val panel = panels.firstOrNull { overlapArea(it, bounds) >= area(bounds) * 0.9 }
+
+        /** The smallest one around most of it, or null if none was seen there. */
+        val balloon = balloons.filter { overlapArea(it, bounds) >= area(bounds) * 0.7 }.minByOrNull(::area)
     }
 
     private class Bubble(val rows: List<Row>, val tightestGap: Double = Double.POSITIVE_INFINITY) {
         val bounds = enclose(rows.map { it.bounds })
         val textHeight = rows.map { it.textHeight }.average()
+        val balloons = rows.mapNotNullTo(mutableSetOf()) { it.balloon }
         val text get() = joinLines(rows.flatMap { it.lines })
     }
 
     private class RowLink(val first: Row, val second: Row, val gap: Double)
 
-    private fun findBubbles(blocks: List<TextBlock>, panels: List<PageRect>): List<Bubble> {
+    private fun findBubbles(
+        blocks: List<TextBlock>,
+        panels: List<PageRect>,
+        balloons: List<PageRect>,
+    ): List<Bubble> {
         val lines = blocks
             .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }, { it.text }))
             .flatMap(::splitLines)
-        val rows = connect(lines.map { Row(listOf(it), panels) }, ::continuesLine)
-            .map { parts -> Row(parts.flatMap { it.lines }, panels) }
+        val rows = connect(lines.map { Row(listOf(it), panels, balloons) }, ::continuesLine)
+            .map { parts -> Row(parts.flatMap { it.lines }, panels, balloons) }
         val bubbles = connect(rows, ::shareBlock).mapTo(mutableListOf()) { Bubble(it) }
 
         // The closest lines are joined first, so that a bubble knows its spacing before anything further away is tried.
@@ -77,7 +97,8 @@ object BubbleReader {
             val first = bubbles.first { link.first in it.rows }
             val second = bubbles.first { link.second in it.rows }
             val tightestGap = minOf(first.tightestGap, second.tightestGap)
-            if (first === second || link.gap > tightestGap + MAX_GAP_VARIATION) continue
+            if (first === second || (first.balloons + second.balloons).size > 1) continue
+            if (!isInOneBalloon(link.first, link.second) && link.gap > tightestGap + MAX_GAP_VARIATION) continue
 
             bubbles -= setOf(first, second)
             bubbles += Bubble(first.rows + second.rows, minOf(tightestGap, link.gap))
@@ -111,13 +132,15 @@ object BubbleReader {
     }
 
     private fun continuesLine(first: Row, second: Row): Boolean {
+        if (isInOtherBalloon(first, second)) return false
         if (!isSameLine(first.bounds, second.bounds) || !hasSimilarHeight(first, second)) return false
         val maxGap = if (isGutterBetween(first, second)) MAX_DOUBTFUL_GAP else MAX_WORD_GAP
         return horizontalGap(first.bounds, second.bounds) <= maxGap * commonTextHeight(first, second)
     }
 
     private fun shareBlock(first: Row, second: Row): Boolean {
-        return first.lines.any { line -> second.lines.any { it.block === line.block } }
+        return first.balloon == second.balloon &&
+            first.lines.any { line -> second.lines.any { it.block === line.block } }
     }
 
     private fun findRowLinks(rows: List<Row>): List<RowLink> {
@@ -128,17 +151,30 @@ object BubbleReader {
 
     /** Links two rows if one can be the next line of the other. */
     private fun findRowLink(first: Row, second: Row): RowLink? {
+        if (isInOtherBalloon(first, second)) return null
         if (!isSameColumn(first.bounds, second.bounds) || !hasSimilarHeight(first, second)) return null
 
         val textHeight = commonTextHeight(first, second)
         val centreDistance = abs(centreX(first.bounds) - centreX(second.bounds))
         val leftDistance = abs(first.bounds.left - second.bounds.left)
         val isAligned = centreDistance <= textHeight || leftDistance * 2 <= textHeight
-        val maxGap = if (isAligned && !isGutterBetween(first, second)) MAX_LINE_GAP else MAX_DOUBTFUL_GAP
+        val maxGap = when {
+            isInOneBalloon(first, second) -> MAX_GAP_IN_BALLOON
+            isAligned && !isGutterBetween(first, second) -> MAX_LINE_GAP
+            else -> MAX_DOUBTFUL_GAP
+        }
 
         // Boxes of lines that are tilted or close together overlap.
         val gap = verticalGap(first.bounds, second.bounds).coerceAtLeast(0) / textHeight
         return if (gap <= maxGap) RowLink(first, second, gap) else null
+    }
+
+    private fun isInOneBalloon(first: Row, second: Row): Boolean {
+        return first.balloon != null && first.balloon == second.balloon
+    }
+
+    private fun isInOtherBalloon(first: Row, second: Row): Boolean {
+        return first.balloon != null && second.balloon != null && first.balloon != second.balloon
     }
 
     private fun isGutterBetween(first: Row, second: Row): Boolean {
@@ -231,27 +267,10 @@ object BubbleReader {
 
     private fun centreY(rect: PageRect): Double = (rect.top + rect.bottom) / 2.0
 
-    private fun area(rect: PageRect): Long = rect.width.toLong() * rect.height
-
-    private fun overlapArea(first: PageRect, second: PageRect): Long {
-        val width = -horizontalGap(first, second).coerceAtMost(0)
-        val height = -verticalGap(first, second).coerceAtMost(0)
-        return width.toLong() * height
-    }
-
     private fun squaredDistance(first: PageRect, second: PageRect): Long {
         val x = horizontalGap(first, second).coerceAtLeast(0).toLong()
         val y = verticalGap(first, second).coerceAtLeast(0).toLong()
         return x * x + y * y
-    }
-
-    private fun enclose(rects: List<PageRect>): PageRect {
-        return PageRect(
-            left = rects.minOf { it.left },
-            top = rects.minOf { it.top },
-            right = rects.maxOf { it.right },
-            bottom = rects.maxOf { it.bottom },
-        )
     }
 }
 

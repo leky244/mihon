@@ -6,5 +6,22 @@ data class PageRect(val left: Int, val top: Int, val right: Int, val bottom: Int
     val height: Int get() = bottom - top
 }
 
+fun area(rect: PageRect): Long = rect.width.toLong() * rect.height
+
+fun overlapArea(first: PageRect, second: PageRect): Long {
+    val width = minOf(first.right, second.right) - maxOf(first.left, second.left)
+    val height = minOf(first.bottom, second.bottom) - maxOf(first.top, second.top)
+    return if (width > 0 && height > 0) width.toLong() * height else 0
+}
+
+fun enclose(rects: List<PageRect>): PageRect {
+    return PageRect(
+        left = rects.minOf { it.left },
+        top = rects.minOf { it.top },
+        right = rects.maxOf { it.right },
+        bottom = rects.maxOf { it.bottom },
+    )
+}
+
 /** A block of recognised text, e.g. one speech bubble. */
 data class TextBlock(val text: String, val bounds: PageRect)

@@ -385,6 +385,22 @@ voice_download_ended() {
     log_has 'Neural voice (downloaded|could not be downloaded)'
 }
 
+bubble_detector_ended() {
+    log_has 'Bubble detector (ready|could not be downloaded)'
+}
+
+# The download starts by itself, but the pages opened before it ends are read without it
+bubbles() {
+    open_test_screen 1
+    wait_for 300 'the bubble detector' bubble_detector_ended
+    log_has 'Bubble detector ready' || fail 'The bubble detector could not be downloaded'
+    open_test_screen 1
+    wait_for 120 'two pages to be checked' log_has 'Bubble check' 2
+    ! log_has 'Bubble detector failed' || fail 'The bubble detector failed'
+    log_has 'Bubble detector took .* bubbles \[PageRect' || fail 'No bubbles were found'
+    snap checked
+}
+
 better_voice() {
     open_test_screen 1
     SPOKEN=''
@@ -553,6 +569,8 @@ trap finish EXIT
 
 run_section right-to-left right_to_left
 run_section left-to-right left_to_right
+# Early, so that the others run with it
+run_section bubbles bubbles
 run_section hard-word hard_word
 run_section music music
 run_section strip strip_and_unreadable_page
@@ -580,6 +598,7 @@ if [[ -n ${GITHUB_ACTIONS:-} ]]; then
     annotate Steps < <(tail -n 150 "$OUT/steps.txt")
     annotate Crashes < <(adb logcat -b crash -d < /dev/null)
     annotate Voice < <(grep 'Neural voice' "$LOGCAT" | tail -n 40)
+    annotate Bubbles < <(grep -E 'Bubble (detector|check)' "$LOGCAT" | head -n 60)
     annotate Device < "$OUT/device.txt"
     annotate App < <(grep -E ' [EW] .*(app\.mihon|Experience|TextToSpeech|mlkit|MediaPlayer)' "$LOGCAT" | tail -n 60)
 fi
