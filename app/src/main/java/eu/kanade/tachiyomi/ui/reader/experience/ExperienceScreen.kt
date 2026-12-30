@@ -57,6 +57,7 @@ import logcat.LogPriority
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.presentation.core.util.collectAsState
+import java.util.Locale
 
 private class LoadedPage(val page: ReaderPage, val attempt: Int, val result: Result<PageContent>)
 
@@ -129,6 +130,7 @@ fun ExperienceScreen(
     val lookup = remember { WordLookup(networkHelper.client) }
     val neuralVoice = remember { NeuralVoice(context.applicationContext, networkHelper.client) }
     val voiceState by neuralVoice.state.collectAsState()
+    val voiceSpeed by neuralVoice.speed.collectAsState()
     var offersVoice by remember { mutableStateOf(false) }
 
     // The chapter it was opened on starts where the reader was, later ones at the beginning
@@ -360,6 +362,7 @@ fun ExperienceScreen(
                     if (musicOn) audio.play()
                 },
                 voiceState = voiceState,
+                voiceSpeed = voiceSpeed,
                 usesNeuralVoice = usesNeuralVoice,
                 onDownloadVoice = neuralVoice::download,
                 onToggleNeuralVoice = { neuralVoicePreference.set(!usesNeuralVoice) },
@@ -440,6 +443,7 @@ private fun ControlBar(
     onNextTrack: () -> Unit,
     onUseBuiltInMusic: () -> Unit,
     voiceState: NeuralVoice.State,
+    voiceSpeed: Float?,
     usesNeuralVoice: Boolean,
     onDownloadVoice: () -> Unit,
     onToggleNeuralVoice: () -> Unit,
@@ -484,9 +488,18 @@ private fun ControlBar(
                     )
                     else -> MenuItem("Stáhnout lepší hlas (92 MB)", onDownloadVoice)
                 }
+                if (voiceSpeed != null) {
+                    DropdownMenuItem(text = { Text(describeSpeed(voiceSpeed)) }, onClick = {}, enabled = false)
+                }
             }
         }
     }
+}
+
+private fun describeSpeed(speed: Float): String {
+    val isFaster = speed >= 1
+    val ratio = "%.1f".format(Locale.forLanguageTag("cs"), if (isFaster) speed else 1 / speed)
+    return "Hlas vzniká $ratio× ${if (isFaster) "rychleji" else "pomaleji"}, než mluví"
 }
 
 @Composable

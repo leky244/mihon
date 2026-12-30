@@ -71,6 +71,8 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
     // Used only on the worker
     private val environment by lazy { OrtEnvironment.getEnvironment() }
     private var session: OrtSession? = null
+    private var madeMillis = 0L
+    private var makingMillis = 0L
     private val phonemizer by lazy { Phonemizer(assets.open("experience/voice/pronunciation_en_us.tsv").readBytes()) }
     private val styles by lazy {
         val bytes = assets.open("experience/voice/am_fenrir.bin").readBytes()
@@ -84,6 +86,11 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
 
     private val mutableState = MutableStateFlow(if (model.exists()) State.Ready else State.Missing)
     val state = mutableState.asStateFlow()
+
+    private val mutableSpeed = MutableStateFlow<Float?>(null)
+
+    /** How many seconds of speech are made in a second on average, or null before the first one. */
+    val speed = mutableSpeed.asStateFlow()
 
     /** Downloads the model, going on where an earlier download stopped. */
     fun download() {
@@ -145,16 +152,24 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
     }
 
     private fun synthesize(text: String): ShortArray {
+        val phonemes = split(phonemizer.phonemize(text))
+        val openedSession = session ?: openSession().also { session = it }
+        // Loading happens only once, so it doesn't count towards the speed
         val startedAt = SystemClock.elapsedRealtime()
-        val parts = split(phonemizer.phonemize(text)).map(::run)
+        val parts = phonemes.map { run(it, openedSession) }
         val samples = ShortArray(parts.sumOf { it.size })
         var position = 0
         for (part in parts) {
             part.copyInto(samples, position)
             position += part.size
         }
-        logcat(LogPriority.INFO) {
-            "Neural voice made ${samples.size * 1000L / SAMPLE_RATE} ms in ${SystemClock.elapsedRealtime() - startedAt} ms"
+        val length = samples.size * 1000L / SAMPLE_RATE
+        val duration = SystemClock.elapsedRealtime() - startedAt
+        logcat(LogPriority.INFO) { "Neural voice made $length ms in $duration ms" }
+        if (length > 0) {
+            madeMillis += length
+            makingMillis += duration.coerceAtLeast(1)
+            mutableSpeed.value = madeMillis.toFloat() / makingMillis
         }
         return samples
     }
@@ -174,7 +189,7 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         return parts.map { it.trim() }.filter { part -> part.any { it.isLetter() } }
     }
 
-    private fun run(phonemes: String): ShortArray {
+    private fun run(phonemes: String, openedSession: OrtSession): ShortArray {
         val tokens = phonemes.mapNotNull { TOKENS[it] }
         val input = LongArray(tokens.size + 2)
         tokens.forEachIndexed { index, token -> input[index + 1] = token.toLong() }
@@ -183,7 +198,6 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         styles.position(min(tokens.size, styles.capacity() / STYLE_SIZE - 1) * STYLE_SIZE)
         styles.get(style)
 
-        val session = session ?: openSession().also { session = it }
         fun tensor(values: FloatArray, vararg shape: Long) =
             OnnxTensor.createTensor(environment, FloatBuffer.wrap(values), shape)
         val inputs = mapOf(
@@ -193,7 +207,7 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
             "speed" to tensor(floatArrayOf(1f), 1),
         )
         try {
-            session.run(inputs).use { result ->
+            openedSession.run(inputs).use { result ->
                 val buffer = (result[0] as OnnxTensor).floatBuffer
                 val samples = FloatArray(buffer.remaining())
                 buffer.get(samples)

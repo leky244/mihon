@@ -19,6 +19,7 @@ SEL_VOICE_DECLINE='^Teď ne$'
 SEL_READING_ON='^Čtení: ano$'
 SEL_MORE='^Víc$'
 SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
+SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
 SEL_COUNTER='^%s ?/ ?%s$' # printf format: page, number of pages
 SEL_WORD_DIALOG='^Tohle znám$'
 SEL_WORD_DEFINITION='^[a-z ]+: .'
@@ -401,6 +402,10 @@ better_voice() {
     [[ -n $SPOKEN ]] || warn 'The better voice was not heard'
     toggle 'the reading button' "$SEL_READING"
     snap read
+    tap_label 20 'the menu' "$SEL_MORE"
+    wait_for 20 'the speed of the voice' see "$SEL_VOICE_SPEED"
+    log "${FOUND#* * }"
+    snap speed
 }
 
 # There and back within a page and across two pages
