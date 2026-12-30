@@ -133,6 +133,7 @@ fun ExperienceScreen(
     val textReader = remember {
         BubbleTextReader(BubbleDetector(context.applicationContext, networkHelper.client), loadedVocabulary)
     }
+    val detectionDuration by textReader.detectionDuration.collectAsState()
     val lookup = remember { WordLookup(networkHelper.client) }
     val neuralVoice = remember { NeuralVoice(context.applicationContext, networkHelper.client) }
     val voiceState by neuralVoice.state.collectAsState()
@@ -372,6 +373,7 @@ fun ExperienceScreen(
                 },
                 voiceState = voiceState,
                 voiceSpeed = voiceSpeed,
+                detectionDuration = detectionDuration,
                 usesNeuralVoice = usesNeuralVoice,
                 onDownloadVoice = neuralVoice::download,
                 onToggleNeuralVoice = { neuralVoicePreference.set(!usesNeuralVoice) },
@@ -453,6 +455,7 @@ private fun ControlBar(
     onUseBuiltInMusic: () -> Unit,
     voiceState: NeuralVoice.State,
     voiceSpeed: Float?,
+    detectionDuration: Long?,
     usesNeuralVoice: Boolean,
     onDownloadVoice: () -> Unit,
     onToggleNeuralVoice: () -> Unit,
@@ -469,6 +472,11 @@ private fun ControlBar(
                 onClick()
             },
         )
+    }
+
+    @Composable
+    fun Note(label: String) {
+        DropdownMenuItem(text = { Text(label) }, onClick = {}, enabled = false)
     }
 
     Row(
@@ -497,9 +505,8 @@ private fun ControlBar(
                     )
                     else -> MenuItem("Stáhnout lepší hlas (92 MB)", onDownloadVoice)
                 }
-                if (voiceSpeed != null) {
-                    DropdownMenuItem(text = { Text(describeSpeed(voiceSpeed)) }, onClick = {}, enabled = false)
-                }
+                if (voiceSpeed != null) Note(describeSpeed(voiceSpeed))
+                if (detectionDuration != null) Note("Hledání bublin: $detectionDuration ms na stránku")
             }
         }
     }

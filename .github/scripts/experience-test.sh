@@ -20,6 +20,7 @@ SEL_READING_ON='^Čtení: ano$'
 SEL_MORE='^Víc$'
 SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
 SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
+SEL_DETECTION='^Hledání bublin: [0-9]+ ms na stránku$'
 SEL_COUNTER='^%s ?/ ?%s$' # printf format: page, number of pages
 SEL_WORD_DIALOG='^Tohle znám$'
 SEL_WORD_DEFINITION='^[a-z ]+: .'
@@ -396,8 +397,11 @@ bubbles() {
     log_has 'Bubble detector ready' || fail 'The bubble detector could not be downloaded'
     open_test_screen 1
     wait_for 120 'two pages to be checked' log_has 'Bubble check' 2
+    wait_for 60 'bubbles to be found' log_has 'Bubble detector took .* bubbles \[PageRect'
     ! log_has 'Bubble detector failed' || fail 'The bubble detector failed'
-    log_has 'Bubble detector took .* bubbles \[PageRect' || fail 'No bubbles were found'
+    tap_label 20 'the menu' "$SEL_MORE"
+    wait_for 20 'the time it took' see "$SEL_DETECTION"
+    log "${FOUND#* * }"
     snap checked
 }
 

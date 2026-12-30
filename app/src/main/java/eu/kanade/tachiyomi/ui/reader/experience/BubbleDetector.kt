@@ -9,12 +9,14 @@ import android.os.SystemClock
 import androidx.core.graphics.scale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
@@ -22,7 +24,6 @@ import java.io.Closeable
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.concurrent.Executors
-import kotlin.time.Duration
 
 /**
  * Finds speech bubbles on the device with a small model, ascon-bubble by drmzero (Apache License 2.0).
@@ -47,6 +48,11 @@ class BubbleDetector(context: Context, client: OkHttpClient) : Closeable {
     private val environment by lazy { OrtEnvironment.getEnvironment() }
     private var session: OrtSession? = null
 
+    private val mutableDuration = MutableStateFlow<Long?>(null)
+
+    /** How many milliseconds the last page took, or null before the first one. */
+    val duration = mutableDuration.asStateFlow()
+
     /** Downloads the model unless it is there already. */
     suspend fun prepare() {
         try {
@@ -59,22 +65,18 @@ class BubbleDetector(context: Context, client: OkHttpClient) : Closeable {
         }
     }
 
-    /** Finds nothing if it would take longer than [maxWait]. */
-    suspend fun find(bitmap: Bitmap, maxWait: Duration): DetectedText {
-        if (!model.exists()) return DetectedText.NONE
-        // On its own, because a piece that is being looked at can't be interrupted, but doesn't have to be waited for
-        val detection = scope.async { detect(bitmap) }
-        return try {
-            val detected = withTimeoutOrNull(maxWait) { detection.await() }
-            if (detected == null) logcat(LogPriority.INFO) { "Bubble detector took longer than $maxWait" }
-            detected ?: DetectedText.NONE
+    /**
+     * Starts looking for bubbles. It goes on by itself, because a piece that is being looked at can't be interrupted,
+     * so cancel it when the result isn't needed anymore.
+     */
+    fun start(bitmap: Bitmap): Deferred<DetectedText> = scope.async {
+        try {
+            if (model.exists()) detect(bitmap) else DetectedText.NONE
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Bubble detector failed" }
             DetectedText.NONE
-        } finally {
-            detection.cancel()
         }
     }
 
@@ -98,8 +100,10 @@ class BubbleDetector(context: Context, client: OkHttpClient) : Closeable {
             run(openedSession, input)
         }
         val detected = BubbleBoxes.merge(pieces, outputs, bitmap.height)
+        val pageDuration = SystemClock.elapsedRealtime() - startedAt
+        mutableDuration.value = pageDuration
         logcat(LogPriority.INFO) {
-            "Bubble detector took ${SystemClock.elapsedRealtime() - startedAt} ms, $preparing ms of it to prepare " +
+            "Bubble detector took $pageDuration ms, $preparing ms of it to prepare " +
                 "${pieces.size} pieces: bubbles ${detected.bubbles}, free text ${detected.freeText}"
         }
         return detected

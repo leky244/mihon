@@ -2,11 +2,10 @@ package eu.kanade.tachiyomi.ui.reader.experience
 
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.io.Closeable
@@ -24,6 +23,9 @@ class BubbleTextReader(
     private val checkLock = Mutex()
     private var textCheck: TextCheck? = null
 
+    /** How many milliseconds it took to find the bubbles of the last page. */
+    val detectionDuration get() = detector.duration
+
     suspend fun prepare() = detector.prepare()
 
     /** For each panel of [content], the text of its bubbles in reading order. Pages read [ahead] can take longer. */
@@ -31,13 +33,19 @@ class BubbleTextReader(
         content: PageContent,
         rightToLeft: Boolean,
         ahead: Boolean,
-    ): List<List<String>> = coroutineScope {
-        val detection = async { detector.find(content.bitmap, if (ahead) 10.seconds else 1.5.seconds) }
-        val recognised = textReader.read(content.bitmap)
-        val detected = detection.await()
-        val checked = checkLock.withLock { check(content, recognised, detected) }
-        withContext(Dispatchers.Default) {
-            BubbleReader.read(checked, content.panels, rightToLeft, detected.bubbles)
+    ): List<List<String>> {
+        val detection = detector.start(content.bitmap)
+        val (recognised, detected) = try {
+            val blocks = textReader.read(content.bitmap)
+            blocks to withTimeoutOrNull(if (ahead) 10.seconds else 1.seconds) { detection.await() }
+        } finally {
+            detection.cancel()
+        }
+        if (detected == null) logcat(LogPriority.INFO) { "Bubble detector was late" }
+        val bubblesAndText = detected ?: DetectedText.NONE
+        val checked = checkLock.withLock { check(content, recognised, bubblesAndText) }
+        return withContext(Dispatchers.Default) {
+            BubbleReader.read(checked, content.panels, rightToLeft, bubblesAndText.bubbles)
         }
     }
 
