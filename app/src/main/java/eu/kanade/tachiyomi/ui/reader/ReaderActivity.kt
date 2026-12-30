@@ -74,6 +74,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
+import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.ui.reader.experience.ExperienceScreen
 import eu.kanade.presentation.reader.ReaderNavigationOverlay
 import eu.kanade.presentation.reader.ReaderNavigationOverlayState
@@ -130,6 +131,7 @@ import mihon.core.metro.metroGraph
 import tachiyomi.core.common.Constants
 import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.screens.LoadingScreen
@@ -151,6 +153,10 @@ class ReaderActivity : BaseActivity() {
     }
 
     @Inject private lateinit var readerPreferences: ReaderPreferences
+
+    @Inject private lateinit var preferenceStore: PreferenceStore
+
+    @Inject private lateinit var networkHelper: NetworkHelper
 
     @Inject private lateinit var preferences: BasePreferences
 
@@ -765,6 +771,8 @@ class ReaderActivity : BaseActivity() {
                 pages = experiencePages,
                 startIndex = state.currentPage - 1,
                 rightToLeft = readingMode == ReadingMode.RIGHT_TO_LEFT,
+                preferences = preferenceStore,
+                networkHelper = networkHelper,
                 onPageShown = ::moveToPageIndex,
                 onNextChapter = ::loadNextChapter.takeIf { state.viewerChapters?.nextChapter != null },
                 onClose = { showExperience = false },

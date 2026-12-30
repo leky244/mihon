@@ -57,8 +57,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tachiyomi.core.common.preference.PreferenceStore
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -130,18 +128,19 @@ fun ExperienceScreen(
     pages: List<ReaderPage>,
     startIndex: Int,
     rightToLeft: Boolean,
+    preferences: PreferenceStore,
+    networkHelper: NetworkHelper,
     onPageShown: (Int) -> Unit,
     onNextChapter: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val preferences = remember { Injekt.get<PreferenceStore>() }
     val folderPreference = remember { preferences.getString("experience_music_folder", "") }
 
     val audio = remember { ExperienceAudio(context.applicationContext) }
     val textReader = remember { PageTextReader() }
-    val lookup = remember { WordLookup(Injekt.get<NetworkHelper>().client) }
+    val lookup = remember { WordLookup(networkHelper.client) }
 
     // The chapter it was opened on starts where the reader was, later ones at the beginning
     val openedPages = remember { pages }
