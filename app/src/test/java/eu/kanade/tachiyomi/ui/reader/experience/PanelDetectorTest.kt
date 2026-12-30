@@ -286,6 +286,15 @@ class PanelDetectorTest {
     }
 
     @Test
+    fun `figures of a title page are one picture`() {
+        val page = Page(1000, 800)
+            .shape(GRAY) { x, y -> (x - 200) * (x - 200) / 2 + (y - 400) * (y - 400) / 6 < 12_000 }
+            .shape(GRAY) { x, y -> (x - 750) * (x - 750) + (y - 500) * (y - 500) < 36_000 }
+
+        assertEquals(listOf(PageRect(0, 0, 1000, 800)), page.detect())
+    }
+
+    @Test
     fun `strip is split between its panels`() {
         val page = Page(800, 4000)
             .fill(PageRect(0, 2400, 800, 4000), BLACK)

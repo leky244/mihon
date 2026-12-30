@@ -41,7 +41,9 @@ object PanelDetector {
         val mask = masks.singleOrNull() ?: masks.maxBy { mask ->
             PageCutter(mask, useBorders = false, ::cutAlongGutters).panels().size
         }
-        val panels = PageCutter(mask, useBorders = !mask.isDark, ::cutAlongGutters).panels()
+        val cutter = PageCutter(mask, useBorders = !mask.isDark, ::cutAlongGutters)
+        val panels = cutter.panels()
+        if (cutter.isPicture(panels)) return listOf(PageRect(0, 0, width, height))
 
         // A few small scraps on an otherwise empty page are not a panel layout.
         if (panels.sumOf { it.area } * 5 < mask.width.toLong() * mask.height) {
@@ -295,6 +297,37 @@ private class PageCutter(
         addScraps(scraps.map { it.bounds }, panels)
         val parts = mergeNested(panels).ifEmpty { listOf(PageRect(0, 0, width, height)) }.flatMap(cutAlongGutters)
         return includeBubbles(dropShadows(joinSlivers(dropRepeated(parts))))
+    }
+
+    /** Whether [panels] are only the figures and lettering of one picture, such as a title page or a contents page. */
+    fun isPicture(panels: List<PageRect>): Boolean {
+        if (panels.size < 2 || mask.isDark) return false
+        val framed = panels.filter(::isFramed)
+        val framedArea = framed.sumOf { it.area }
+        return framed.size * 6 <= panels.size ||
+            (framed.size * 3 <= panels.size && framedArea * 10 < panels.sumOf { it.area })
+    }
+
+    /** Panels have ink all along at least some of their sides, from their frame or because art fills them. */
+    private fun isFramed(panel: PageRect): Boolean {
+        val depth = maxOf(2, pageWidth * 14 / 1000)
+        fun hasInk(rows: IntRange, columns: IntRange) = rows.any { y -> columns.any { x -> mask.isInk(y * width + x) } }
+        fun isFilled(side: IntRange, hasInkAt: (Int) -> Boolean) =
+            side.count(hasInkAt) * 10 >= (side.last - side.first + 1) * 7
+
+        val rows = panel.top until panel.bottom
+        val columns = panel.left until panel.right
+        val left = panel.left until minOf(panel.right, panel.left + depth)
+        val right = maxOf(panel.left, panel.right - depth) until panel.right
+        val top = panel.top until minOf(panel.bottom, panel.top + depth)
+        val bottom = maxOf(panel.top, panel.bottom - depth) until panel.bottom
+        val filledSides = listOf(
+            isFilled(rows) { hasInk(it..it, left) },
+            isFilled(rows) { hasInk(it..it, right) },
+            isFilled(columns) { hasInk(top, it..it) },
+            isFilled(columns) { hasInk(bottom, it..it) },
+        )
+        return filledSides.count { it } >= 2
     }
 
     /** Drops texture in the margins of a black page, which has next to nothing bright in it. */
