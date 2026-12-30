@@ -216,6 +216,8 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
     private fun openSession(): OrtSession {
         val options = OrtSession.SessionOptions()
         options.setIntraOpNumThreads((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4))
+        // Threads that wait by spinning take the processor from the rest of the app
+        options.addConfigEntry("session.intra_op.allow_spinning", "0")
         return environment.createSession(model.path, options)
     }
 
