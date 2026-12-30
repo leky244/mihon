@@ -528,4 +528,22 @@ run_section main-screen main_screen
 
 cat "$OUT/summary.md"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+# Annotations can be read through the API, unlike the summary and the uploaded files
+annotate() {
+    local text
+    text=$(head -c 12000)
+    [[ -n $text ]] || return 0
+    text=${text//'%'/%25}
+    text=${text//$'\r'/}
+    text=${text//$'\n'/%0A}
+    echo "::notice title=$1::$text"
+}
+if [[ -n ${GITHUB_ACTIONS:-} ]]; then
+    annotate Summary < "$OUT/summary.md"
+    annotate Steps < <(tail -n 150 "$OUT/steps.txt")
+    annotate Crashes < <(adb logcat -b crash -d < /dev/null)
+    annotate Device < "$OUT/device.txt"
+    annotate App < <(grep -E ' [EW] .*(app\.mihon|Experience|TextToSpeech|mlkit|MediaPlayer)' "$LOGCAT" | tail -n 60)
+fi
 [[ -z $FAILED ]]
