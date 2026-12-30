@@ -74,6 +74,7 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.presentation.reader.DisplayRefreshHost
 import eu.kanade.presentation.reader.OrientationSelectDialog
 import eu.kanade.presentation.reader.ReaderContentOverlay
+import eu.kanade.tachiyomi.ui.reader.experience.ExperienceScreen
 import eu.kanade.presentation.reader.ReaderNavigationOverlay
 import eu.kanade.presentation.reader.ReaderNavigationOverlayState
 import eu.kanade.presentation.reader.ReaderPageActionsDialog
@@ -178,6 +179,8 @@ class ReaderActivity : BaseActivity() {
         private set
 
     /** Whether the reader is scrolling or turning pages on its own, until a touch, a key or the menu stops it. */
+    private var showExperience by mutableStateOf(false)
+
     private var isAutoScrolling by mutableStateOf(false)
 
     /** Whether the key being released was held, and so has scrolled already. */
@@ -750,7 +753,23 @@ class ReaderActivity : BaseActivity() {
                 menuToggleToast = toast(if (enabled) MR.strings.on else MR.strings.off)
             },
             onClickSettings = viewModel::openSettingsDialog,
+            onClickExperience = {
+                isAutoScrolling = false
+                showExperience = true
+            },
         )
+
+        val experiencePages = state.currentChapter?.pages
+        if (showExperience && !experiencePages.isNullOrEmpty()) {
+            ExperienceScreen(
+                pages = experiencePages,
+                startIndex = state.currentPage - 1,
+                rightToLeft = readingMode == ReadingMode.RIGHT_TO_LEFT,
+                onPageShown = ::moveToPageIndex,
+                onNextChapter = ::loadNextChapter.takeIf { state.viewerChapters?.nextChapter != null },
+                onClose = { showExperience = false },
+            )
+        }
     }
 
     /**
