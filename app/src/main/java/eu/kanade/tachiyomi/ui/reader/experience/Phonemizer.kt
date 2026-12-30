@@ -247,7 +247,8 @@ class Phonemizer(private val dictionary: ByteArray) {
             "keh" to "kˈɛ", "kgh" to "kˈʌ", "kh" to "kˈʌ", "kuh" to "kˈʌ", "kyah" to "kjˈɑː", "meh" to "mˈɛ",
             "mph" to "ˈəmf", "ngh" to "ˈʌŋ", "nh" to "ˈʌn", "pft" to "pˈəft", "psst" to "pst",
             "uwah" to "uwˈɑː", "uwoh" to "uwˈOː", "wah" to "wˈɑː", "whew" to "fjˈu", "y'know" to "jənˈO",
-            "d'you" to "dəjˈu", "aah" to "ˈɑː", "ah" to "ˈɑ", "ahh" to "ˈɑː", "argh" to "ˈɑɹɡ", "eh" to "ˈɛ", "gah" to "ɡˈɑ",
+            "d'you" to "dəjˈu", "aah" to "ˈɑː", "ah" to "ˈɑ", "ahh" to "ˈɑː", "argh" to "ˈɑɹɡ", "eh" to "ˈɛ",
+            "gah" to "ɡˈɑ",
             "ha" to "hˈɑ", "hah" to "hˈɑ", "heh" to "hˈɛ", "hehe" to "hˌɛhˈɛ", "hm" to "hˈəm", "hmm" to "hˈəːm",
             "hmph" to "hˈəmf", "huh" to "hˈʌ", "mm" to "ˈəm", "mmm" to "ˈəːm", "oh" to "ˈO", "ohh" to "ˈOː",
             "oi" to "ˈY", "ooh" to "ˈuː", "pfft" to "pˈəft", "sh" to "ʃː", "shh" to "ʃː", "tch" to "ʧˈə",
@@ -321,7 +322,8 @@ private object Romaji {
         "g" to "ɡ",
     )
     private val VOWELS = mapOf(
-        "a" to "ɑ", "aa" to "ɑ", "ai" to "I", "ee" to "A", "i" to "i", "ii" to "i", "u" to "u", "uu" to "u", "e" to "ɛ", "ei" to "A",
+        "a" to "ɑ", "aa" to "ɑ", "ai" to "I", "ee" to "A", "i" to "i", "ii" to "i", "u" to "u", "uu" to "u", "e" to "ɛ",
+        "ei" to "A",
         "o" to "O", "oo" to "O", "ou" to "O",
     )
 
