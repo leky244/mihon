@@ -80,6 +80,16 @@ class PanelBoxesTest {
     }
 
     @Test
+    fun `a panel found twice is shown once with its exact borders`() {
+        val shifted = PageRect(200, 45, 760, 390)
+        val narrow = PageRect(100, 50, 700, 405)
+
+        assertEquals(setOf(top, left, right), combine(listOf(shifted, narrow, left, right), listOf(top, left, right)))
+        val joined = PageRect(100, 45, 760, 405)
+        assertEquals(setOf(joined, left, right), combine(listOf(shifted, narrow, left, right)))
+    }
+
+    @Test
     fun `lettering across a border is shown whole`() {
         val text = PageRect(100, 350, 200, 430)
         val pageNumber = PageRect(390, 1180, 410, 1195)

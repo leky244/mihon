@@ -20,8 +20,11 @@ object PanelBoxes {
     /** Colour around the page, as in training. */
     private const val PADDING = 114 / 255f
 
-    /** A panel this much inside another one is seen along with that. */
-    private const val MOSTLY = 0.85
+    /** Two boxes with this share of the smaller one in common are around the same panel. */
+    private const val SAME_PANEL = 0.6
+
+    /** A measured panel has more exact borders, if it is this similar to what the model found. */
+    private const val SIMILAR = 0.6
 
     /** With less of the page than this in panels, the model didn't understand it. */
     private const val MIN_COVERED = 0.35
@@ -95,7 +98,10 @@ object PanelBoxes {
         hasContent: (PageRect) -> Boolean,
     ): List<PageRect> {
         val pageArea = width.toLong() * height
-        val panels = removeNested(detected.panels.filter { area(it) >= MIN_PANEL * pageArea }).toMutableList()
+        val panels = joinRepeated(detected.panels.filter { area(it) >= MIN_PANEL * pageArea })
+            .map { panel -> measured.firstOrNull { similarity(it, panel) >= SIMILAR } ?: panel }
+            .distinct()
+            .toMutableList()
         if (panels.isEmpty()) return measured
 
         val whole = PageRect(0, 0, width, height)
@@ -112,12 +118,20 @@ object PanelBoxes {
 
     private fun scale(width: Int, height: Int): Float = INPUT_SIZE.toFloat() / maxOf(width, height)
 
-    private fun removeNested(panels: List<PageRect>): List<PageRect> {
-        val kept = mutableListOf<PageRect>()
+    /** Joins boxes around the same panel. An inset is seen along with the panel it is in as well. */
+    private fun joinRepeated(panels: List<PageRect>): List<PageRect> {
+        val joined = mutableListOf<PageRect>()
         for (panel in panels.sortedByDescending(::area)) {
-            if (kept.none { overlapArea(it, panel) >= MOSTLY * area(panel) }) kept += panel
+            val index = joined.indexOfFirst { overlapArea(it, panel) >= SAME_PANEL * area(panel) }
+            if (index >= 0) joined[index] = enclose(listOf(joined[index], panel)) else joined += panel
         }
-        return kept
+        return joined
+    }
+
+    /** From 0 for apart to 1 for the same. */
+    private fun similarity(first: PageRect, second: PageRect): Double {
+        val common = overlapArea(first, second)
+        return common.toDouble() / (area(first) + area(second) - common)
     }
 
     /** Strips across the whole page without any panel. */
