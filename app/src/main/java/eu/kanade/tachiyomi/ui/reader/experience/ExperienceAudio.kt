@@ -56,7 +56,6 @@ class ExperienceAudio(context: Context) {
     private var folderGeneration = 0
     private var scanning = false
 
-    private val moodHold = MoodHold()
     private var mood = Mood.CALM
     private val usesLoops: Boolean
         get() = !scanning && playlist.isEmpty()
@@ -135,16 +134,10 @@ class ExperienceAudio(context: Context) {
         }
     }
 
-    /**
-     * Tells the built-in music what the page now shown is like. Call it once for every page.
-     *
-     * The loops change on the second page in a row with the same mood, or at once if it is [strong].
-     */
-    fun setMood(mood: Mood, strong: Boolean = false) {
-        if (released) return
-        val settled = moodHold.update(mood, strong)
-        if (settled == this.mood) return
-        this.mood = settled
+    /** Changes the built-in music to fit [mood]. */
+    fun setMood(mood: Mood) {
+        if (released || mood == this.mood) return
+        this.mood = mood
         if (!usesLoops) return
         if (isMusicPlaying) startTrack(crossfade = true) else releasePlayers()
     }
@@ -458,6 +451,7 @@ class ExperienceAudio(context: Context) {
         var rest = text.trim()
         // Manga lettering is usually all caps, which some engines spell out letter by letter.
         if (rest.none { it.isLowerCase() }) rest = rest.lowercase(Locale.US)
+        rest = Pronunciation.respell(rest)
 
         val maxLength = TextToSpeech.getMaxSpeechInputLength() - 1
         val result = mutableListOf<String>()

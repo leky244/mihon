@@ -290,6 +290,13 @@ private object SpeechText {
     private val SPACE_BEFORE_PUNCTUATION = Regex("""\s+(?=[.,!?])""")
     private val MISSING_SPACE = Regex("""(?<=[,!?]|\.{3}|\p{L}{2}\.)(?=\p{L})""")
 
+    /** Everything of two letters that is said on its own, and the longer ones without a vowel. */
+    private val SHORT_WORD = Regex(
+        """\b(ah|am|aw|ay|do|eh|er|go|ha|he|hi|ho|if|in|is|it|me|my|no|of|oh|oi|ok|on|ow|oy|so|uh|um|up|us|we|yo|""" +
+            """dr|mr|hm|mm|hmm|mmm|nn|pf|psh|shh|sh|tch|tsk|pff|tv)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** "W-W-WHAT" and "W... WHAT", but not "I-I'M", "T-SHIRT" or "RE-READ". */
     private val STUTTER = Regex(
         """(?<![\p{L}'\-])(?!(?:[ia]|re|co)\b)(?:(\p{L}{2}(?=-)|\p{L})(?:-|\.{3})\s?)+(?=\1\p{L})""",
@@ -377,7 +384,10 @@ private object SpeechText {
 
     private fun isSpoken(text: String): Boolean = when (text.count { it.isLetter() }) {
         0 -> SPOKEN_NUMBER.containsMatchIn(text)
-        1 -> !isStrayLetter(text)
+        1 -> !isStrayLetter(text) && text.any { it in "Ii" }
+        // Text recognition finds pairs of letters all over the art
+        2 -> SHORT_WORD.containsMatchIn(text)
+        3 -> text.any { it.lowercaseChar() in "aeiouy" } || SHORT_WORD.containsMatchIn(text)
         else -> !PAGE_NUMBER.matches(text)
     }
 }

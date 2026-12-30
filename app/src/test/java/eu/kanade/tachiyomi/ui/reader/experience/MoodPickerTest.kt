@@ -1,17 +1,12 @@
 package eu.kanade.tachiyomi.ui.reader.experience
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class MoodPickerTest {
 
     private fun pick(vararg texts: String, darkness: Float = 0.2f, panelCount: Int = 4) =
         MoodPicker.pick(texts.toList(), darkness, panelCount)
-
-    private fun isStrong(vararg texts: String, darkness: Float = 0.2f, panelCount: Int = 4) =
-        MoodPicker.isStrong(texts.toList(), darkness, panelCount)
 
     @Test
     fun `ordinary talk is calm`() {
@@ -91,32 +86,31 @@ class MoodPickerTest {
     }
 
     @Test
-    fun `only a clear mood is strong`() {
-        assertTrue(isStrong("DIE!!", "I'LL SMASH YOU!!", "ATTACK!!"))
-        assertFalse(isStrong("SLASH", panelCount = 6))
-        assertFalse(isStrong("Attack the monster!", "Kill the demon!", "Beware, it is dangerous!", "Strike! Smash!"))
-        assertFalse(isStrong())
+    fun `dark page is tense and never happy`() {
+        assertEquals(Mood.TENSE, pick("I had fun, thank you. You look happy.", darkness = 0.4f))
     }
 
     @Test
-    fun `first mood is used at once`() {
-        assertEquals(Mood.SAD, MoodHold().update(Mood.SAD, strong = false))
+    fun `scene keeps its mood on a page without words`() {
+        val tracker = MoodTracker()
+        val fight = listOf("ATTACK!!", "I'LL KILL YOU!!", "DIE!!")
+        assertEquals(Mood.ACTION, tracker.next(fight, 0.2f, 4))
+        assertEquals(Mood.ACTION, tracker.next(emptyList(), 0.2f, 1))
     }
 
     @Test
-    fun `new mood has to last two pages`() {
-        val hold = MoodHold()
-        val pages = listOf(Mood.CALM, Mood.TENSE, Mood.CALM, Mood.TENSE, Mood.TENSE, Mood.HAPPY, Mood.TENSE)
-        val expected = listOf(Mood.CALM, Mood.CALM, Mood.CALM, Mood.CALM, Mood.TENSE, Mood.TENSE, Mood.TENSE)
-        assertEquals(expected, pages.map { hold.update(it, strong = false) })
+    fun `mood fades when nothing supports it any more`() {
+        val tracker = MoodTracker()
+        tracker.next(listOf("ATTACK!!", "I'LL KILL YOU!!", "DIE!!"), 0.2f, 4)
+        val chat = listOf("Which book did you bring with you to the station this morning?")
+        assertEquals(Mood.CALM, List(5) { tracker.next(chat, 0.2f, 4) }.last())
     }
 
     @Test
-    fun `strong mood takes over at once and then holds`() {
-        val hold = MoodHold()
-        hold.update(Mood.CALM, strong = false)
-        assertEquals(Mood.ACTION, hold.update(Mood.ACTION, strong = true))
-        assertEquals(Mood.ACTION, hold.update(Mood.CALM, strong = false))
-        assertEquals(Mood.CALM, hold.update(Mood.CALM, strong = false))
+    fun `hints on several pages add up`() {
+        val tracker = MoodTracker()
+        val page = listOf("There is something strange about all of the people who live here.")
+        assertEquals(Mood.CALM, tracker.next(page, 0.2f, 4))
+        assertEquals(Mood.TENSE, List(4) { tracker.next(page, 0.2f, 4) }.last())
     }
 }

@@ -117,6 +117,7 @@ fun ExperienceScreen(
     val readAloud by readAloudPreference.collectAsState()
 
     val audio = remember { ExperienceAudio(context.applicationContext) }
+    val moodTracker = remember { MoodTracker() }
     val textReader = remember { PageTextReader() }
     val lookup = remember { WordLookup(networkHelper.client) }
 
@@ -170,11 +171,7 @@ fun ExperienceScreen(
     LaunchedEffect(text) {
         if (text == null) return@LaunchedEffect
         val pageBubbles = text.bubblesByPanel.flatten()
-        val panelCount = text.content.panels.size
-        audio.setMood(
-            mood = MoodPicker.pick(pageBubbles, text.content.darkness, panelCount),
-            strong = MoodPicker.isStrong(pageBubbles, text.content.darkness, panelCount),
-        )
+        audio.setMood(moodTracker.next(pageBubbles, text.content.darkness, text.content.panels.size))
         val nextIndex = pageIndex + 1
         if (nextIndex > pages.lastIndex) return@LaunchedEffect
         val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft)

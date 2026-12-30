@@ -190,7 +190,7 @@ class Vocabulary(
             "ugh", "argh", "gah", "tch", "tsk", "heh", "hah", "hmph", "huh", "hmm", "uhh", "umm", "eek",
             "ahh", "ohh", "whoa", "woah", "phew", "haha", "hehe", "hee", "nah", "yea", "yeah", "yep", "nope",
             "gonna", "wanna", "gotta", "kinda", "sorta", "dunno", "lemme", "gimme", "ain't", "y'all",
-            "manga", "anime", "onii", "onee", "nii", "nee",
+            "ghoul", "ghouls", "manga", "anime", "onii", "onee", "nii", "nee",
         )
 
         private val IRREGULAR = mapOf(

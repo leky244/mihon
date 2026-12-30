@@ -326,8 +326,16 @@ class BubbleReaderTest {
     }
 
     @Test
+    fun `short exclamations are kept`() {
+        for (word in listOf("No", "Oh", "Hm", "Tch", "Go", "I", "Huh")) assertEquals(word, clean(word))
+    }
+
+    @Test
     fun `text without words is dropped`() {
-        for (garbage in listOf("...", "?!", "|", "|||", "IIIII", "////", "K", "12", "- 12 -", "Page 12", "1!", "")) {
+        val recognisedInArt = listOf("Ss", "EE", "A", "Wf")
+        val punctuationAndNumbers =
+            listOf("...", "?!", "|", "|||", "IIIII", "////", "K", "12", "- 12 -", "Page 12", "1!", "")
+        for (garbage in recognisedInArt + punctuationAndNumbers) {
             assertEquals(null, clean(garbage), garbage)
         }
     }
