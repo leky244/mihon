@@ -169,6 +169,12 @@ fun ExperienceScreen(
     LaunchedEffect(pages, pageIndex) { onPageShown(pageIndex) }
     LaunchedEffect(text) {
         if (text == null) return@LaunchedEffect
+        val pageBubbles = text.bubblesByPanel.flatten()
+        val panelCount = text.content.panels.size
+        audio.setMood(
+            mood = MoodPicker.pick(pageBubbles, text.content.darkness, panelCount),
+            strong = MoodPicker.isStrong(pageBubbles, text.content.darkness, panelCount),
+        )
         val nextIndex = pageIndex + 1
         if (nextIndex > pages.lastIndex) return@LaunchedEffect
         val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft)
@@ -228,6 +234,10 @@ fun ExperienceScreen(
     }
 
     DisposableEffect(Unit) {
+        audio.onSpeechUnavailable = {
+            context.toast("Mobil nemá anglický hlas. Nainstaluj ho v nastavení převodu textu na řeč.")
+            readAloudPreference.set(false)
+        }
         folderPreference.get().takeIf { it.isNotEmpty() }?.let(::useMusicFolder)
         onDispose {
             audio.release()

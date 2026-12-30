@@ -12,13 +12,17 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
- * Background music from a user-picked folder and English text-to-speech for experience mode.
+ * Background music and English text-to-speech for experience mode. Music comes from a user-picked folder or,
+ * without one, from built-in loops that follow the mood of the page.
  *
  * All methods and properties must be used from the main thread. All callbacks run on the main thread.
  * Nothing works after [release]; create a new instance instead.
@@ -44,13 +48,26 @@ class ExperienceAudio(context: Context) {
 
     private var playlist = emptyList<Uri>()
     private var trackIndex = 0
-    private var player: MediaPlayer? = null
-    private var prepared = false
+    private var track: Track? = null
+    private val endingTracks = mutableListOf<Track>()
     private var wantsPlayback = false
     private var pausedByFocusLoss = false
     private var failedInARow = 0
     private var folderGeneration = 0
     private var scanning = false
+
+    private val moodHold = MoodHold()
+    private var mood = Mood.CALM
+    private val usesLoops: Boolean
+        get() = !scanning && playlist.isEmpty()
+
+    private var ducked = false
+    private val unduck = Runnable {
+        ducked = false
+        startFades()
+    }
+    private var duckLevel = 1f
+    private val fadeStep = Runnable { fade() }
 
     /** Music volume from 0 to 1. Music is automatically lowered further while speaking. */
     var musicVolume = 0.5f
@@ -71,34 +88,39 @@ class ExperienceAudio(context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var speechSession = 0
-    private var chunks = emptyList<String>()
+    private var chunks = emptyList<Chunk>()
     private var speechCallback: ((Boolean) -> Unit)? = null
 
     /** True from [speak] until everything has been read, has failed or has been stopped. */
     var isSpeaking = false
         private set
 
+    /** Called each time text-to-speech can't start or has no English voice. [speak] reports a failure as well. */
+    var onSpeechUnavailable: (() -> Unit)? = null
+
     /**
-     * Sets the music folder, a tree [Uri] from `ACTION_OPEN_DOCUMENT_TREE`, or null to clear it.
+     * Sets the music folder, a tree [Uri] from `ACTION_OPEN_DOCUMENT_TREE`, or null to use the built-in loops.
      * Subfolders are included. Scanning happens in the background; [onLoaded] receives the number of tracks.
-     * If [play] was already requested, playback starts when the scan finishes.
+     * If [play] was already requested, playback starts when the scan finishes. The loops play if it finds nothing.
      */
     fun setMusicFolder(treeUri: Uri?, onLoaded: (trackCount: Int) -> Unit = {}) {
         if (released) return
         val generation = ++folderGeneration
-        releasePlayer()
+        releasePlayers()
         playlist = emptyList()
         trackIndex = 0
         failedInARow = 0
         scanning = treeUri != null
         if (treeUri == null) {
-            stopMusic()
+            if (isMusicPlaying) startTrack()
             onLoaded(0)
             return
         }
-        // Keeps access after an app restart. Fails harmlessly if the grant isn't persistable.
-        runCatching {
+        try {
+            // Keeps access after an app restart
             context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            logcat(LogPriority.WARN, e) { "Access to the music folder can't be kept" }
         }
         executor.execute {
             val tracks = scanFolder(treeUri).shuffled()
@@ -107,19 +129,29 @@ class ExperienceAudio(context: Context) {
                 scanning = false
                 playlist = tracks
                 trackIndex = 0
-                if (tracks.isEmpty()) {
-                    stopMusic()
-                } else if (isMusicPlaying) {
-                    startTrack()
-                }
+                if (isMusicPlaying) startTrack()
                 onLoaded(tracks.size)
             }
         }
     }
 
-    /** Starts or resumes music. Does nothing if no folder with tracks has been set. */
+    /**
+     * Tells the built-in music what the page now shown is like. Call it once for every page.
+     *
+     * The loops change on the second page in a row with the same mood, or at once if it is [strong].
+     */
+    fun setMood(mood: Mood, strong: Boolean = false) {
+        if (released) return
+        val settled = moodHold.update(mood, strong)
+        if (settled == this.mood) return
+        this.mood = settled
+        if (!usesLoops) return
+        if (isMusicPlaying) startTrack(crossfade = true) else releasePlayers()
+    }
+
+    /** Starts or resumes music. */
     fun play() {
-        if (released || (!scanning && playlist.isEmpty())) return
+        if (released) return
         if (audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
         wantsPlayback = true
         pausedByFocusLoss = false
@@ -134,7 +166,7 @@ class ExperienceAudio(context: Context) {
         stopMusic()
     }
 
-    /** Skips to the next track. Keeps the paused or playing state. */
+    /** Skips to the next track. Keeps the paused or playing state. Does nothing to the built-in loops. */
     fun next() {
         if (released || playlist.isEmpty()) return
         failedInARow = 0
@@ -142,7 +174,8 @@ class ExperienceAudio(context: Context) {
     }
 
     /**
-     * Reads [texts] aloud in English, in order, replacing anything currently being read.
+     * Reads [texts] aloud in English, in order and with a short pause between them, replacing anything
+     * currently being read.
      *
      * [onComplete] receives true when everything has been read, or false if text-to-speech
      * is unavailable or fails. It is not called if [stopSpeaking], [release] or another
@@ -152,14 +185,18 @@ class ExperienceAudio(context: Context) {
         if (released) return
         stopSpeaking()
         val session = speechSession
-        chunks = texts.flatMap(::toChunks)
+        chunks = texts.flatMap { text ->
+            toChunks(text).mapIndexed { index, part -> Chunk(part, startsText = index == 0) }
+        }
         speechCallback = onComplete
         isSpeaking = true
         if (chunks.isEmpty()) {
             mainHandler.post { finishSpeech(session, true) }
             return
         }
-        applyVolume()
+        mainHandler.removeCallbacks(unduck)
+        ducked = true
+        startFades()
         when {
             tts == null -> createTts()
             ttsReady -> enqueueSpeech()
@@ -174,18 +211,19 @@ class ExperienceAudio(context: Context) {
         speechCallback = null
         isSpeaking = false
         if (ttsReady) tts?.stop()
-        applyVolume()
+        unduckLater()
     }
 
     /** Frees the player, the speech engine and the background thread. */
     fun release() {
         if (released) return
         onMusicStateChanged = null
+        onSpeechUnavailable = null
         stopSpeaking()
         stopMusic()
         released = true
         folderGeneration++
-        releasePlayer()
+        releasePlayers()
         playlist = emptyList()
         shutdownTts()
         executor.shutdownNow()
@@ -230,44 +268,65 @@ class ExperienceAudio(context: Context) {
     }
 
     private fun resumePlayer() {
-        val current = player
+        val current = track
         when {
             current == null -> startTrack()
-            prepared -> current.start()
+            current.prepared -> current.player.start()
             // Otherwise it starts once prepared.
         }
     }
 
-    private fun startTrack() {
-        releasePlayer()
-        val uri = playlist.getOrNull(trackIndex) ?: return
+    private fun startTrack(crossfade: Boolean = false) {
+        val previous = track
+        if (crossfade && previous?.prepared == true) {
+            endingTracks.add(previous)
+        } else {
+            previous?.player?.release()
+        }
+        if (!crossfade) releaseEndingTracks()
+        track = null
+        if (scanning) return
+
         val newPlayer = MediaPlayer()
-        player = newPlayer
+        val newTrack = Track(newPlayer, level = if (endingTracks.isEmpty()) 1f else 0f)
+        track = newTrack
         try {
             newPlayer.setAudioAttributes(musicAttributes)
             newPlayer.setOnPreparedListener {
-                if (it !== player) return@setOnPreparedListener
-                prepared = true
+                if (newTrack !== track) return@setOnPreparedListener
+                newTrack.prepared = true
                 failedInARow = 0
                 applyVolume()
-                if (isMusicPlaying) it.start()
+                if (isMusicPlaying) newPlayer.start()
+                startFades()
             }
             newPlayer.setOnCompletionListener {
-                if (it === player) advance()
+                if (newTrack === track) advance()
             }
-            newPlayer.setOnErrorListener { failed, what, extra ->
+            newPlayer.setOnErrorListener { _, what, extra ->
                 logcat(LogPriority.WARN) { "Music playback error $what/$extra" }
-                if (failed === player) skipFailedTrack()
+                if (newTrack === track) {
+                    skipFailedTrack()
+                } else if (endingTracks.remove(newTrack)) {
+                    newPlayer.release()
+                }
                 true
             }
-            newPlayer.setDataSource(context, uri)
+            if (usesLoops) {
+                context.assets.openFd(loopPath(mood)).use { newPlayer.setDataSource(it) }
+                newPlayer.isLooping = true
+            } else {
+                newPlayer.setDataSource(context, playlist[trackIndex])
+            }
             newPlayer.prepareAsync()
         } catch (e: Exception) {
             logcat(LogPriority.WARN, e) { "Failed to open music track" }
             // Posted to avoid recursion when many files in a row are unreadable.
-            mainHandler.post { if (newPlayer === player) skipFailedTrack() }
+            mainHandler.post { if (newTrack === track) skipFailedTrack() }
         }
     }
+
+    private fun loopPath(mood: Mood) = "experience/music/${mood.name.lowercase()}.ogg"
 
     private fun advance() {
         if (playlist.isEmpty()) return
@@ -282,12 +341,12 @@ class ExperienceAudio(context: Context) {
         if (isMusicPlaying) {
             startTrack()
         } else {
-            releasePlayer()
+            releasePlayers()
         }
     }
 
     private fun skipFailedTrack() {
-        releasePlayer()
+        releasePlayers()
         failedInARow++
         if (failedInARow >= playlist.size) {
             stopMusic()
@@ -305,19 +364,65 @@ class ExperienceAudio(context: Context) {
     }
 
     private fun pausePlayer() {
+        releaseEndingTracks()
+        val current = track ?: return
         // pause() is an error on a player that is prepared but was never started.
-        if (prepared && player?.isPlaying == true) player?.pause()
+        if (current.prepared && current.player.isPlaying) current.player.pause()
+        current.level = 1f
+        applyVolume()
     }
 
-    private fun releasePlayer() {
-        prepared = false
-        player?.release()
-        player = null
+    private fun releasePlayers() {
+        releaseEndingTracks()
+        track?.player?.release()
+        track = null
+    }
+
+    private fun releaseEndingTracks() {
+        endingTracks.forEach { it.player.release() }
+        endingTracks.clear()
     }
 
     private fun applyVolume() {
-        val volume = if (isSpeaking) musicVolume * DUCK_FACTOR else musicVolume
-        player?.setVolume(volume, volume)
+        for (audible in endingTracks + listOfNotNull(track)) {
+            // Two different loops only stay equally loud through a crossfade on a sine curve
+            val volume = musicVolume * duckLevel * sin(audible.level * PI.toFloat() / 2)
+            audible.player.setVolume(volume, volume)
+        }
+    }
+
+    private fun startFades() {
+        mainHandler.removeCallbacks(fadeStep)
+        fade()
+    }
+
+    /** Moves the volumes one step closer to where they should be and keeps going until they are there. */
+    private fun fade() {
+        val duckTarget = if (ducked) DUCK_FACTOR else 1f
+        duckLevel = if (isMusicPlaying) {
+            duckLevel.towards(duckTarget, (1 - DUCK_FACTOR) * FADE_STEP_MS / DUCK_FADE_MS)
+        } else {
+            duckTarget
+        }
+
+        val current = track
+        // The old loop plays on until the new one is ready
+        val crossfading = current?.prepared == true && current.level < 1f
+        if (crossfading) {
+            val step = FADE_STEP_MS / CROSSFADE_MS
+            current.level = current.level.towards(1f, step)
+            endingTracks.forEach { it.level = it.level.towards(0f, step) }
+        }
+        if (current?.level == 1f) releaseEndingTracks()
+        applyVolume()
+
+        if (isMusicPlaying && (crossfading || duckLevel != duckTarget)) {
+            mainHandler.postDelayed(fadeStep, FADE_STEP_MS.toLong())
+        }
+    }
+
+    private fun Float.towards(target: Float, step: Float): Float {
+        return if (this < target) minOf(this + step, target) else maxOf(this - step, target)
     }
 
     private fun onAudioFocusChange(change: Int) {
@@ -377,24 +482,52 @@ class ExperienceAudio(context: Context) {
 
     private fun onTtsInit(engine: TextToSpeech?, status: Int) {
         if (released || engine == null || engine !== tts) return
-        if (status != TextToSpeech.SUCCESS || engine.setLanguage(Locale.US) < TextToSpeech.LANG_AVAILABLE) {
+        if (status != TextToSpeech.SUCCESS || !useEnglish(engine)) {
             logcat(LogPriority.ERROR) { "English text-to-speech is unavailable (status $status)" }
             // Shut down so the next speak() tries again, e.g. after voice data was installed.
             shutdownTts()
             if (isSpeaking) finishSpeech(speechSession, false)
+            onSpeechUnavailable?.invoke()
             return
         }
+        engine.setSpeechRate(SPEECH_RATE)
         engine.setOnUtteranceProgressListener(progressListener)
         ttsReady = true
         if (isSpeaking) enqueueSpeech()
+    }
+
+    /** Returns false if [engine] has no English. */
+    private fun useEnglish(engine: TextToSpeech): Boolean {
+        val languageSet = engine.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE
+        val voice = findBestVoice(engine) ?: return languageSet
+        return engine.setVoice(voice) == TextToSpeech.SUCCESS || languageSet
+    }
+
+    /** The best English voice that works offline, or null if there is none or [engine] doesn't list its voices. */
+    private fun findBestVoice(engine: TextToSpeech): Voice? {
+        // Some engines throw instead of returning nothing
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+        val defaultName = runCatching { engine.voice }.getOrNull()?.name
+        return voices
+            .filter { voice ->
+                voice.locale.language == Locale.ENGLISH.language &&
+                    !voice.isNetworkConnectionRequired &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()
+            }
+            .maxWithOrNull(
+                compareBy({ it.quality }, { it.locale.country == Locale.US.country }, { it.name == defaultName }),
+            )
     }
 
     private fun enqueueSpeech() {
         val engine = tts ?: return
         val session = speechSession
         for ((index, chunk) in chunks.withIndex()) {
+            if (index > 0 && chunk.startsText) {
+                engine.playSilentUtterance(PAUSE_MS, TextToSpeech.QUEUE_ADD, "$session:pause")
+            }
             val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            if (engine.speak(chunk, queueMode, null, "$session:$index") != TextToSpeech.SUCCESS) {
+            if (engine.speak(chunk.text, queueMode, null, "$session:$index") != TextToSpeech.SUCCESS) {
                 failSpeech(session)
                 return
             }
@@ -416,7 +549,7 @@ class ExperienceAudio(context: Context) {
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) {
-            onUtteranceFailed(utteranceId)
+            onUtteranceFailed(utteranceId, voiceMissing = errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET)
         }
 
         // Called when something other than this class interrupts the speech.
@@ -425,10 +558,15 @@ class ExperienceAudio(context: Context) {
         }
     }
 
-    private fun onUtteranceFailed(utteranceId: String?) {
+    private fun onUtteranceFailed(utteranceId: String?, voiceMissing: Boolean = false) {
         mainHandler.post {
             // Stale ids from earlier sessions are ignored.
-            if (utteranceId?.substringBefore(':') == speechSession.toString()) failSpeech(speechSession)
+            if (!isSpeaking || utteranceId?.substringBefore(':') != speechSession.toString()) return@post
+            failSpeech(speechSession)
+            if (voiceMissing) {
+                logcat(LogPriority.ERROR) { "English text-to-speech is unavailable (voice not downloaded)" }
+                onSpeechUnavailable?.invoke()
+            }
         }
     }
 
@@ -444,8 +582,14 @@ class ExperienceAudio(context: Context) {
         speechCallback = null
         chunks = emptyList()
         isSpeaking = false
-        applyVolume()
+        unduckLater()
         callback?.invoke(success)
+    }
+
+    /** Waits, so that music doesn't rise and drop again between two panels. */
+    private fun unduckLater() {
+        mainHandler.removeCallbacks(unduck)
+        if (ducked) mainHandler.postDelayed(unduck, DUCK_HOLD_MS)
     }
 
     private fun shutdownTts() {
@@ -454,7 +598,22 @@ class ExperienceAudio(context: Context) {
         ttsReady = false
     }
 
+    /** @property level place in a crossfade, from 0 (silent) to 1. */
+    private class Track(val player: MediaPlayer, var level: Float) {
+        var prepared = false
+    }
+
+    /** Text short enough for the speech engine. */
+    private class Chunk(val text: String, val startsText: Boolean)
+
     private companion object {
         const val DUCK_FACTOR = 0.2f
+        const val DUCK_FADE_MS = 300f
+        const val DUCK_HOLD_MS = 1800L
+        const val CROSSFADE_MS = 2000f
+        const val FADE_STEP_MS = 20
+
+        const val SPEECH_RATE = 0.95f
+        const val PAUSE_MS = 350L
     }
 }
