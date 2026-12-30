@@ -51,8 +51,10 @@ import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,9 +98,35 @@ private suspend fun loadPage(page: ReaderPage, rtl: Boolean): PageContent = coro
     }
 }
 
+/** OCR often returns each line of a bubble on its own; join lines that sit right under each other. */
+private fun joinBubbles(blocks: List<TextBlock>): List<TextBlock> {
+    val bubbles = mutableListOf<TextBlock>()
+    for (block in blocks.sortedBy { it.bounds.top }) {
+        val lineHeight = block.bounds.height / (block.text.count { it == '\n' } + 1)
+        val index = bubbles.indexOfLast {
+            val overlapsSideways = block.bounds.left < it.bounds.right && block.bounds.right > it.bounds.left
+            val gap = block.bounds.top - it.bounds.bottom
+            overlapsSideways && gap < lineHeight * 0.8
+        }
+        if (index < 0) {
+            bubbles += block
+        } else {
+            val above = bubbles[index]
+            val bounds = PageRect(
+                left = minOf(above.bounds.left, block.bounds.left),
+                top = minOf(above.bounds.top, block.bounds.top),
+                right = maxOf(above.bounds.right, block.bounds.right),
+                bottom = maxOf(above.bounds.bottom, block.bounds.bottom),
+            )
+            bubbles[index] = TextBlock("${above.text}\n${block.text}", bounds)
+        }
+    }
+    return bubbles
+}
+
 /** Speech bubbles whose centre lies in [panel], ordered top to bottom, then in reading direction. */
 private fun textIn(blocks: List<TextBlock>, panel: PageRect, rtl: Boolean): List<String> {
-    return blocks
+    return joinBubbles(blocks)
         .filter {
             val x = (it.bounds.left + it.bounds.right) / 2
             val y = (it.bounds.top + it.bounds.bottom) / 2
@@ -244,9 +272,22 @@ fun ExperienceScreen(
         audio.pause()
         audio.stopSpeaking()
     }
-    LaunchedEffect(panelText, readAloud) {
+    val textReady = page != null && recognised?.first === page
+    val wordOpen = selectedWord != null
+    val advance by rememberUpdatedState { next() }
+    // With reading on the pages play by themselves; an open word dialog pauses them
+    LaunchedEffect(page, panelIndex, panelText, readAloud, textReady, wordOpen) {
         audio.stopSpeaking()
-        if (readAloud && panelText.isNotEmpty()) audio.speak(panelText)
+        if (!readAloud || !textReady || wordOpen) return@LaunchedEffect
+        if (panelText.isEmpty()) {
+            delay(2500)
+        } else {
+            val finished = CompletableDeferred<Boolean>()
+            audio.speak(panelText) { finished.complete(it) }
+            if (!finished.await()) return@LaunchedEffect
+            delay(700)
+        }
+        advance()
     }
 
     Dialog(
