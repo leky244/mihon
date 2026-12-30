@@ -1,26 +1,24 @@
 package eu.kanade.tachiyomi.ui.reader.experience
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,112 +29,60 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import logcat.LogPriority
 import tachiyomi.core.common.preference.PreferenceStore
-import kotlin.math.min
-import kotlin.math.sqrt
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.presentation.core.util.collectAsState
 
-private class PageContent(val bitmap: Bitmap, val panels: List<PageRect>)
+private class LoadedPage(val page: ReaderPage, val attempt: Int, val result: Result<PageContent>)
 
-private class Loaded(val page: ReaderPage, val result: Result<PageContent>)
+private class PageText(val content: PageContent, val bubblesByPanel: List<List<String>>)
 
-private const val MAX_PIXELS = 12_000_000.0
-
-private suspend fun loadPage(page: ReaderPage, rtl: Boolean): PageContent = coroutineScope {
-    val loader = page.chapter.pageLoader
-    // Some loaders keep loadPage suspended for as long as the page is wanted
-    val job = loader?.let { launch(Dispatchers.IO) { it.loadPage(page) } }
-    try {
-        val status = page.statusFlow.first { it == Page.State.Ready || it is Page.State.Error }
-        check(status == Page.State.Ready) { "Page failed to load" }
-        withContext(Dispatchers.Default) {
-            val open = checkNotNull(page.stream) { "Page has no image" }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            open().use { BitmapFactory.decodeStream(it, null, bounds) }
-            val pixelCount = bounds.outWidth.toDouble() * bounds.outHeight
-            var sample = 1
-            while (pixelCount / (sample * sample) > MAX_PIXELS) sample *= 2
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val bitmap = checkNotNull(open().use { BitmapFactory.decodeStream(it, null, options) }) {
-                "Unsupported image"
-            }
-            val pixels = IntArray(bitmap.width * bitmap.height)
-            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            PageContent(bitmap, PanelDetector.detect(pixels, bitmap.width, bitmap.height, rtl))
-        }
-    } finally {
-        job?.cancel()
+private suspend fun loadPage(page: ReaderPage, attempt: Int, rightToLeft: Boolean): LoadedPage {
+    val result = try {
+        Result.success(loadPageContent(page, rightToLeft))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        page.logcat(LogPriority.ERROR, e)
+        Result.failure(e)
     }
+    return LoadedPage(page, attempt, result)
 }
 
-/** OCR often returns each line of a bubble on its own; join lines that sit right under each other. */
-private fun joinBubbles(blocks: List<TextBlock>): List<TextBlock> {
-    val bubbles = mutableListOf<TextBlock>()
-    for (block in blocks.sortedBy { it.bounds.top }) {
-        val lineHeight = block.bounds.height / (block.text.count { it == '\n' } + 1)
-        val index = bubbles.indexOfLast {
-            val overlapsSideways = block.bounds.left < it.bounds.right && block.bounds.right > it.bounds.left
-            val gap = block.bounds.top - it.bounds.bottom
-            overlapsSideways && gap < lineHeight * 0.8
-        }
-        if (index < 0) {
-            bubbles += block
-        } else {
-            val above = bubbles[index]
-            val bounds = PageRect(
-                left = minOf(above.bounds.left, block.bounds.left),
-                top = minOf(above.bounds.top, block.bounds.top),
-                right = maxOf(above.bounds.right, block.bounds.right),
-                bottom = maxOf(above.bounds.bottom, block.bounds.bottom),
-            )
-            bubbles[index] = TextBlock("${above.text}\n${block.text}", bounds)
-        }
+private suspend fun PageTextReader.readBubbles(content: PageContent, rightToLeft: Boolean): PageText {
+    val bubblesByPanel = try {
+        val blocks = read(content.bitmap)
+        withContext(Dispatchers.Default) { BubbleReader.read(blocks, content.panels, rightToLeft) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logcat(LogPriority.ERROR, e)
+        content.panels.map { emptyList() }
     }
-    return bubbles
-}
-
-/** Speech bubbles whose centre lies in [panel], ordered top to bottom, then in reading direction. */
-private fun textIn(blocks: List<TextBlock>, panel: PageRect, rtl: Boolean): List<String> {
-    return joinBubbles(blocks)
-        .filter {
-            val x = (it.bounds.left + it.bounds.right) / 2
-            val y = (it.bounds.top + it.bounds.bottom) / 2
-            x >= panel.left && x < panel.right && y >= panel.top && y < panel.bottom
-        }
-        .sortedWith(
-            compareBy<TextBlock> { it.bounds.top / 80 }
-                .thenBy { if (rtl) -it.bounds.left else it.bounds.left },
-        )
-        .map { it.text.replace("-\n", "").replace('\n', ' ') }
+    return PageText(content, bubblesByPanel)
 }
 
 private fun loadVocabulary(context: Context, store: PreferenceStore): Vocabulary {
@@ -163,8 +109,12 @@ fun ExperienceScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val folderPreference = remember { preferences.getString("experience_music_folder", "") }
+    val musicPreference = remember { preferences.getBoolean("experience_music", true) }
+    val readAloudPreference = remember { preferences.getBoolean("experience_read_aloud", false) }
+    val folder by folderPreference.collectAsState()
+    val musicOn by musicPreference.collectAsState()
+    val readAloud by readAloudPreference.collectAsState()
 
     val audio = remember { ExperienceAudio(context.applicationContext) }
     val textReader = remember { PageTextReader() }
@@ -178,69 +128,74 @@ fun ExperienceScreen(
     var panelIndex by remember(pages) { mutableIntStateOf(0) }
     // Set when going back, so the previous page opens on its last panel
     var openAtEnd by remember { mutableStateOf(false) }
-    var readAloud by remember { mutableStateOf(false) }
-    var musicOn by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
     var selectedWord by remember { mutableStateOf<HardWord?>(null) }
     var knownRevision by remember { mutableIntStateOf(0) }
+    var inForeground by remember { mutableStateOf(true) }
 
-    val loaded by produceState<Loaded?>(null, pages, pageIndex) {
-        val target = pages[pageIndex]
-        val result = try {
-            Result.success(loadPage(target, rightToLeft))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-        panelIndex = if (openAtEnd) (result.getOrNull()?.panels?.lastIndex ?: 0) else 0
-        value = Loaded(target, result)
+    // The page after the current one, prepared while that is being read
+    val preparedPages = remember(pages) { mutableMapOf<Int, LoadedPage>() }
+    val preparedTexts = remember(pages) { mutableMapOf<PageContent, PageText>() }
+
+    val loaded by produceState<LoadedPage?>(null, pages, pageIndex, attempt) {
+        val target = pageIndex
+        val result = preparedPages.remove(target)?.takeIf { it.result.isSuccess }
+            ?: loadPage(pages[target], attempt, rightToLeft)
+        panelIndex = if (openAtEnd) (result.result.getOrNull()?.panels?.lastIndex ?: 0) else 0
+        value = LoadedPage(result.page, attempt, result.result)
     }
     // Ignore what is left over from the previous page while the next one loads
-    val content = loaded?.takeIf { it.page === pages[pageIndex] }?.result
-    val page = content?.getOrNull()
+    val current = loaded?.takeIf { it.page === pages[pageIndex] && it.attempt == attempt }?.result
+    val content = current?.getOrNull()
 
-    LaunchedEffect(pages, pageIndex) { onPageShown(pageIndex) }
-
-    val recognised by produceState<Pair<PageContent, List<TextBlock>>?>(null, page) {
-        if (page != null) {
-            val result = try {
-                textReader.read(page.bitmap)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                emptyList()
-            }
-            value = page to result
+    val recognised by produceState<PageText?>(null, content) {
+        if (content != null) {
+            value = preparedTexts.remove(content) ?: textReader.readBubbles(content, rightToLeft)
         }
     }
-    val blocks = recognised?.takeIf { it.first === page }?.second.orEmpty()
+    val text = recognised?.takeIf { it.content === content }
+
     val vocabulary by produceState<Vocabulary?>(null) {
         value = withContext(Dispatchers.IO) { loadVocabulary(context, preferences) }
     }
 
-    val panel = page?.panels?.getOrNull(panelIndex)
-    val panelText = remember(blocks, panel) { panel?.let { textIn(blocks, it, rightToLeft) }.orEmpty() }
-    val hardWords = remember(panelText, vocabulary, knownRevision) {
-        vocabulary?.findHardWords(panelText.joinToString("\n")).orEmpty()
+    val panel = content?.panels?.getOrNull(panelIndex)
+    val bubbles = text?.bubblesByPanel?.getOrNull(panelIndex).orEmpty()
+    val hardWords = remember(bubbles, vocabulary, knownRevision) {
+        // One bubble at a time, or the capital that starts the next one would be taken for a name
+        bubbles.flatMap { vocabulary?.findHardWords(it).orEmpty() }.distinctBy { it.lemma }
+    }
+
+    LaunchedEffect(pages, pageIndex) { onPageShown(pageIndex) }
+    LaunchedEffect(text) {
+        if (text == null) return@LaunchedEffect
+        val nextIndex = pageIndex + 1
+        if (nextIndex > pages.lastIndex) return@LaunchedEffect
+        val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft)
+        preparedPages.clear()
+        preparedTexts.clear()
+        preparedPages[nextIndex] = nextPage
+        val nextContent = nextPage.result.getOrNull() ?: return@LaunchedEffect
+        preparedTexts[nextContent] = textReader.readBubbles(nextContent, rightToLeft)
     }
 
     fun next() {
-        if (content == null) return
-        val panels = page?.panels?.size ?: 1
-        if (panelIndex < panels - 1) {
-            panelIndex++
-        } else if (pageIndex < pages.lastIndex) {
-            openAtEnd = false
-            panelIndex = 0
-            pageIndex++
-        } else if (onNextChapter != null) {
-            openAtEnd = false
-            onNextChapter()
+        if (current == null) return
+        val lastPanel = content?.panels?.lastIndex ?: 0
+        openAtEnd = false
+        when {
+            panelIndex < lastPanel -> panelIndex++
+            pageIndex < pages.lastIndex -> {
+                panelIndex = 0
+                pageIndex++
+            }
+            onNextChapter != null -> onNextChapter()
+            else -> context.toast("Tohle je konec poslední kapitoly")
         }
     }
 
     fun previous() {
-        if (content == null) return
+        if (current == null) return
         if (panelIndex > 0) {
             panelIndex--
         } else if (pageIndex > 0) {
@@ -250,54 +205,69 @@ fun ExperienceScreen(
     }
 
     // pointerInput keeps its first lambda, so reach the current state through this
-    val onTap by rememberUpdatedState { onLeft: Boolean -> if (onLeft == rightToLeft) next() else previous() }
+    val onTap by rememberUpdatedState { isBackZone: Boolean -> if (isBackZone) previous() else next() }
+    val advance by rememberUpdatedState { next() }
+
+    fun useMusicFolder(uri: String) {
+        audio.setMusicFolder(uri.toUri()) { trackCount ->
+            if (trackCount == 0) {
+                context.toast("Ve složce není žádná hudba")
+                folderPreference.set("")
+                audio.setMusicFolder(null)
+            }
+            if (musicPreference.get()) audio.play()
+        }
+    }
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             folderPreference.set(uri.toString())
-            audio.setMusicFolder(uri) { count -> if (count > 0) audio.play() }
+            musicPreference.set(true)
+            useMusicFolder(uri.toString())
         }
     }
 
     DisposableEffect(Unit) {
-        audio.onMusicStateChanged = { musicOn = it }
-        folderPreference.get().takeIf { it.isNotEmpty() }?.let { audio.setMusicFolder(it.toUri()) }
+        folderPreference.get().takeIf { it.isNotEmpty() }?.let(::useMusicFolder)
         onDispose {
             audio.release()
             textReader.close()
             lookup.close()
         }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        audio.pause()
-        audio.stopSpeaking()
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { inForeground = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { inForeground = false }
+
+    LaunchedEffect(musicOn, inForeground) {
+        if (musicOn && inForeground) audio.play() else audio.pause()
     }
-    val textReady = page != null && recognised?.first === page
-    val wordOpen = selectedWord != null
-    val advance by rememberUpdatedState { next() }
-    // With reading on the pages play by themselves; an open word dialog pauses them
-    LaunchedEffect(page, panelIndex, panelText, readAloud, textReady, wordOpen) {
+
+    val isReading = readAloud && inForeground && selectedWord == null
+    // With reading on, the pages play by themselves; an open word dialog pauses them
+    LaunchedEffect(text, panelIndex, isReading) {
         audio.stopSpeaking()
-        if (!readAloud || !textReady || wordOpen) return@LaunchedEffect
-        if (panelText.isEmpty()) {
-            delay(2500)
+        if (!isReading || text == null) return@LaunchedEffect
+        delay(500)
+        if (bubbles.isEmpty()) {
+            delay(2000)
         } else {
             val finished = CompletableDeferred<Boolean>()
-            audio.speak(panelText) { finished.complete(it) }
-            if (!finished.await()) return@LaunchedEffect
-            delay(700)
+            audio.speak(bubbles) { finished.complete(it) }
+            // Leave time to read when the voice failed
+            delay(if (finished.await()) 500 else 3000)
         }
         advance()
     }
 
     Dialog(
-        onDismissRequest = { onClose() },
+        onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .keepScreenOn()
                 .safeDrawingPadding(),
         ) {
             Box(
@@ -305,51 +275,51 @@ fun ExperienceScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset -> onTap(offset.x < size.width / 3) }
+                    .pointerInput(rightToLeft) {
+                        detectTapGestures { offset ->
+                            val fromStart = if (rightToLeft) size.width - offset.x else offset.x
+                            onTap(fromStart < size.width / 3)
+                        }
                     },
             ) {
                 when {
-                    content == null -> CircularProgressIndicator()
-                    page == null -> Text(
-                        text = content?.exceptionOrNull()?.message ?: "Error",
-                        color = Color.White,
+                    current == null -> LoadingIndicator()
+                    content == null -> LoadError(
+                        message = current.exceptionOrNull()?.message,
+                        onRetry = { attempt++ },
                     )
-                    panel != null -> PanelView(page.bitmap, panel)
-                }
-            }
-
-            if (hardWords.isNotEmpty()) {
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    hardWords.forEach { word ->
-                        TextButton(onClick = { selectedWord = word }) { Text(word.lemma) }
-                    }
+                    panel != null -> PanelView(content, panel)
                 }
             }
 
             Row(
-                horizontalArrangement = Arrangement.SpaceEvenly,
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Keeps the panel from jumping when there are no words
+                    .heightIn(min = 48.dp)
                     .horizontalScroll(rememberScrollState()),
             ) {
-                TextButton(onClick = { onClose() }) { Text("Zavřít") }
-                TextButton(
-                    onClick = {
-                        when {
-                            folderPreference.get().isEmpty() -> pickFolder.launch(null)
-                            musicOn -> audio.pause()
-                            else -> audio.play()
-                        }
-                    },
-                ) { Text(if (musicOn) "Pauza" else "Hudba") }
-                TextButton(onClick = audio::next) { Text("Další skladba") }
-                TextButton(onClick = { pickFolder.launch(null) }) { Text("Složka") }
-                TextButton(onClick = { readAloud = !readAloud }) {
-                    Text(if (readAloud) "Čtení: ano" else "Čtení: ne")
+                hardWords.forEach { word ->
+                    TextButton(onClick = { selectedWord = word }) { Text(word.lemma) }
                 }
-                Text("${pageIndex + 1}/${pages.size}", color = Color.White)
             }
+
+            ControlBar(
+                position = "${pageIndex + 1}/${pages.size}",
+                musicOn = musicOn,
+                onToggleMusic = { musicPreference.set(!musicOn) },
+                readAloud = readAloud,
+                onToggleReadAloud = { readAloudPreference.set(!readAloud) },
+                hasOwnMusic = folder.isNotEmpty(),
+                onPickMusicFolder = { pickFolder.launch(null) },
+                onNextTrack = audio::next,
+                onUseBuiltInMusic = {
+                    folderPreference.set("")
+                    audio.setMusicFolder(null)
+                    if (musicOn) audio.play()
+                },
+                onClose = onClose,
+            )
         }
 
         selectedWord?.let { word ->
@@ -357,11 +327,9 @@ fun ExperienceScreen(
                 word = word,
                 lookup = lookup,
                 onKnown = {
-                    scope.launch {
-                        vocabulary?.markKnown(word.lemma)
-                        knownRevision++
-                        selectedWord = null
-                    }
+                    vocabulary?.markKnown(word.lemma)
+                    knownRevision++
+                    selectedWord = null
                 },
                 onDismiss = { selectedWord = null },
             )
@@ -369,73 +337,77 @@ fun ExperienceScreen(
     }
 }
 
+/** Appears only when loading takes a while, so quick page changes don't flicker. */
 @Composable
-private fun PanelView(bitmap: Bitmap, panel: PageRect) {
-    val image = remember(bitmap) { bitmap.asImageBitmap() }
-    val spec = tween<Float>(durationMillis = 450)
-    val left by animateFloatAsState(panel.left.toFloat(), spec, label = "left")
-    val top by animateFloatAsState(panel.top.toFloat(), spec, label = "top")
-    val width by animateFloatAsState(panel.width.toFloat(), spec, label = "width")
-    val height by animateFloatAsState(panel.height.toFloat(), spec, label = "height")
+private fun LoadingIndicator() {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(300)
+        visible = true
+    }
+    if (visible) CircularProgressIndicator()
+}
 
-    Canvas(Modifier.fillMaxSize()) {
-        val scale = min(size.width / width, size.height / height)
-        val x = (size.width - width * scale) / 2
-        val y = (size.height - height * scale) / 2
-        // Hide the neighbouring panels
-        clipRect(x, y, x + width * scale, y + height * scale) {
-            withTransform({
-                translate(x - left * scale, y - top * scale)
-                scale(scale, scale, pivot = androidx.compose.ui.geometry.Offset.Zero)
-            }) {
-                drawImage(image)
+@Composable
+private fun LoadError(message: String?, onRetry: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Stránku se nepodařilo načíst", color = Color.White)
+        if (message != null) Text(message, color = Color.Gray)
+        TextButton(onClick = onRetry) { Text("Zkusit znovu") }
+    }
+}
+
+@Composable
+private fun ControlBar(
+    position: String,
+    musicOn: Boolean,
+    onToggleMusic: () -> Unit,
+    readAloud: Boolean,
+    onToggleReadAloud: () -> Unit,
+    hasOwnMusic: Boolean,
+    onPickMusicFolder: () -> Unit,
+    onNextTrack: () -> Unit,
+    onUseBuiltInMusic: () -> Unit,
+    onClose: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    @Composable
+    fun MenuItem(label: String, onClick: () -> Unit) {
+        DropdownMenuItem(
+            text = { Text(label) },
+            onClick = {
+                menuOpen = false
+                onClick()
+            },
+        )
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        BarButton("Zavřít", onClick = onClose)
+        BarButton(if (musicOn) "Hudba: ano" else "Hudba: ne", onClick = onToggleMusic)
+        BarButton(if (readAloud) "Čtení: ano" else "Čtení: ne", onClick = onToggleReadAloud)
+        Text(position, color = Color.White, maxLines = 1)
+        Box {
+            BarButton("Víc", onClick = { menuOpen = true })
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                MenuItem("Hudba z mé složky", onPickMusicFolder)
+                if (hasOwnMusic) {
+                    MenuItem("Další skladba", onNextTrack)
+                    MenuItem("Vestavěná hudba", onUseBuiltInMusic)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WordDialog(
-    word: HardWord,
-    lookup: WordLookup,
-    onKnown: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var czech by remember(word) { mutableStateOf<String?>(null) }
-    val definition by produceState("Loading…", word) {
-        value = try {
-            lookup.define(word.lemma)
-                ?.senses
-                ?.take(3)
-                ?.joinToString("\n\n") { "${it.partOfSpeech}: ${it.definition}" }
-                ?: "No definition found."
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            "Couldn't load the definition."
-        }
+private fun BarButton(label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Text(label, maxLines = 1)
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(word.lemma) },
-        text = { Text(listOfNotNull(definition, czech?.let { "Česky: $it" }).joinToString("\n\n")) },
-        confirmButton = { TextButton(onClick = onKnown) { Text("Tohle znám") } },
-        dismissButton = {
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        czech = try {
-                            lookup.translateToCzech(word.lemma)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            "překlad se nepodařil"
-                        }
-                    }
-                },
-            ) { Text("Česky") }
-        },
-    )
 }

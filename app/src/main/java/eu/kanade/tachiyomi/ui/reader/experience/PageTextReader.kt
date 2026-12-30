@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.experience
 
 import android.graphics.Bitmap
+import androidx.core.graphics.scale
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -65,10 +66,19 @@ class PageTextReader : Closeable {
     }
 
     private suspend fun recognize(bitmap: Bitmap, offsetY: Int): List<TextBlock> {
-        val result: Text = recognizer.process(InputImage.fromBitmap(bitmap, 0)).awaitResult()
+        // Lettering on small scans is below the size ML Kit reads reliably
+        val scale = if (bitmap.width < SMALL_PAGE_WIDTH) 2 else 1
+        val input = if (scale > 1) bitmap.scale(bitmap.width * scale, bitmap.height * scale) else bitmap
+        val result: Text = recognizer.process(InputImage.fromBitmap(input, 0)).awaitResult()
         return result.textBlocks.mapNotNull { block ->
             val box = block.boundingBox ?: return@mapNotNull null
-            TextBlock(block.text, PageRect(box.left, box.top + offsetY, box.right, box.bottom + offsetY))
+            val bounds = PageRect(
+                left = box.left / scale,
+                top = box.top / scale + offsetY,
+                right = box.right / scale,
+                bottom = box.bottom / scale + offsetY,
+            )
+            TextBlock(block.text, bounds)
         }
     }
 
@@ -86,5 +96,6 @@ class PageTextReader : Closeable {
         const val MAX_UNTILED_HEIGHT = 4096
         const val TILE_HEIGHT = 2048
         const val TILE_OVERLAP = 320
+        const val SMALL_PAGE_WIDTH = 1000
     }
 }
