@@ -8,9 +8,6 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.SystemClock
-import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.HttpException
-import eu.kanade.tachiyomi.network.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -19,28 +16,20 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import logcat.LogPriority
-import okhttp3.Headers
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
 import java.io.Closeable
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
-import java.security.MessageDigest
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -61,9 +50,13 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
     }
 
     private val assets = context.applicationContext.assets
-    private val client = client.newBuilder().callTimeout(0, TimeUnit.SECONDS).build()
-    private val folder = File(context.filesDir, "experience_voice")
-    private val model = File(folder, "kokoro-82m-v1.0-q8.onnx")
+    private val model = ModelFile(
+        client = client,
+        file = File(context.filesDir, "experience_voice/kokoro-82m-v1.0-q8.onnx"),
+        url = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx",
+        size = 92_361_116,
+        sha256 = "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+    )
 
     private val worker = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -98,7 +91,9 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         mutableState.value = State.Downloading(0)
         scope.launch {
             mutableState.value = try {
-                withContext(Dispatchers.IO) { downloadModel() }
+                model.download { share ->
+                    mutableState.value = State.Downloading((share * 100).toInt().coerceAtMost(99))
+                }
                 logcat(LogPriority.INFO) { "Neural voice downloaded" }
                 State.Ready
             } catch (e: CancellationException) {
@@ -263,71 +258,21 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         }
     }
 
-    private suspend fun downloadModel() {
-        folder.mkdirs()
-        val partial = File(folder, "${model.name}.part")
-        if (partial.length() < MODEL_SIZE) {
-            val headers = Headers.headersOf("Range", "bytes=${partial.length()}-")
-            client.newCall(GET(MODEL_URL, headers)).await().use { response ->
-                if (!response.isSuccessful) throw HttpException(response.code)
-                // The whole file comes with any other code than 206
-                val isRest = response.code == 206
-                var size = if (isRest) partial.length() else 0
-                FileOutputStream(partial, isRest).use { output ->
-                    val input = response.body.byteStream()
-                    val buffer = ByteArray(1 shl 16)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        size += count
-                        mutableState.value = State.Downloading((size * 100 / MODEL_SIZE).toInt().coerceAtMost(99))
-                    }
-                }
-            }
-        }
-        if (sha256(partial) != MODEL_SHA256) {
-            // Kept if it only ended early, to go on from there
-            if (partial.length() >= MODEL_SIZE) partial.delete()
-            throw IOException("The speech model is incomplete or damaged")
-        }
-        if (!partial.renameTo(model)) throw IOException("The speech model could not be saved")
-    }
-
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(1 shl 16)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    companion object {
-        const val MODEL_SIZE = 92_361_116L
-        private const val MODEL_SHA256 = "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
-        private const val MODEL_URL =
-            "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx"
-
-        private const val SAMPLE_RATE = 24_000
-        private const val STYLE_SIZE = 256
+    private companion object {
+        const val SAMPLE_RATE = 24_000
+        const val STYLE_SIZE = 256
 
         /** The model takes 510 at most, but sounds rushed long before that. */
-        private const val MAX_PHONEMES = 300
-        private const val MAX_AHEAD = 24
-        private const val MAX_KEPT = 40
+        const val MAX_PHONEMES = 300
+        const val MAX_AHEAD = 24
+        const val MAX_KEPT = 40
 
-        private const val SILENCE = 0.01f
-        private const val PEAK = 0.9f
-        private const val MAX_GAIN = 3f
+        const val SILENCE = 0.01f
+        const val PEAK = 0.9f
+        const val MAX_GAIN = 3f
 
         /** The numbers of the phonemes in the model's vocabulary. */
-        private val TOKENS = mapOf(
+        val TOKENS = mapOf(
             ' ' to 16, ';' to 1, ':' to 2, ',' to 3, '.' to 4, '!' to 5, '?' to 6, '—' to 9,
             '…' to 10, '"' to 11, '(' to 12, ')' to 13, '“' to 14, '”' to 15, 'A' to 24, 'I' to 25,
             'O' to 31, 'Q' to 33, 'W' to 39, 'Y' to 41, 'ᵊ' to 42, 'a' to 43, 'b' to 44, 'c' to 45,
