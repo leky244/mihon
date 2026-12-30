@@ -256,6 +256,36 @@ class PanelDetectorTest {
     }
 
     @Test
+    fun `black gutters separate panels that bleed off the page`() {
+        val page = Page(1080, 1620)
+            .fill(PageRect(0, 700, 1080, 760), BLACK)
+            .fill(PageRect(400, 760, 430, 1620), BLACK)
+            .fill(PageRect(150, 150, 900, 600), GRAY)
+            .fill(PageRect(60, 900, 340, 1500), GRAY)
+            .fill(PageRect(520, 900, 980, 1500), GRAY)
+
+        val panels = page.detect()
+
+        assertEquals(3, panels.size)
+        assertTrue(panels[0].contains(PageRect(150, 150, 900, 600)) && panels[0].bottom <= 760) { "$panels" }
+        assertTrue(panels[1].contains(PageRect(520, 900, 980, 1500)) && panels[1].left >= 400) { "$panels" }
+        assertTrue(panels[2].contains(PageRect(60, 900, 340, 1500)) && panels[2].right <= 430) { "$panels" }
+    }
+
+    @Test
+    fun `narrow slanted gutter is cut`() {
+        val page = Page(1080, 1620, GRAY)
+            .shape(BLACK) { x, y -> x - 400 - y / 8 in 0 until 12 }
+            .shape(WHITE) { x, y -> x - 400 - y / 8 in 3 until 9 }
+
+        val parts = GutterCutter(page.pixels, 1080, 1620).cut(PageRect(0, 0, 1080, 1620), unit = 1)
+
+        assertEquals(2, parts.size)
+        assertTrue(parts[0].right in 600..615)
+        assertTrue(parts[1].left in 400..415)
+    }
+
+    @Test
     fun `strip is split between its panels`() {
         val page = Page(800, 4000)
             .fill(PageRect(0, 2400, 800, 4000), BLACK)

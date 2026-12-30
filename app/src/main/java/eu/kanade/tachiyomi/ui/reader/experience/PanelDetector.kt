@@ -30,8 +30,18 @@ object PanelDetector {
         val pages = if (width > height) 2 else 1
         var scale = 1
         while (width.toLong() * height / (scale * scale) > MAX_PAGE_CELLS * pages) scale++
-        val mask = Mask(pixels, width, height, scale)
-        val panels = PageCutter(mask).panels()
+        val gutterCutter = GutterCutter(pixels, width, height)
+        val cuts = mutableMapOf<PageRect, List<PageRect>>()
+        fun cutAlongGutters(panel: PageRect) = cuts.getOrPut(panel) {
+            // Banners hold lettering, whose strokes look like gutters
+            if (width > height * 2) listOf(panel) else gutterCutter.cut(panel, scale)
+        }
+        val masks = backgroundColors(pixels, width, height).map { Mask(pixels, width, height, scale, it) }
+        // The right background shows the most gutters.
+        val mask = masks.singleOrNull() ?: masks.maxBy { mask ->
+            PageCutter(mask, useBorders = false, ::cutAlongGutters).panels().size
+        }
+        val panels = PageCutter(mask, useBorders = !mask.isDark, ::cutAlongGutters).panels()
 
         // A few small scraps on an otherwise empty page are not a panel layout.
         if (panels.sumOf { it.area } * 5 < mask.width.toLong() * mask.height) {
@@ -73,18 +83,53 @@ private fun onWhite(argb: Int): Int {
     return (blend((argb shr 16) and 0xFF) shl 16) or (blend((argb shr 8) and 0xFF) shl 8) or blend(argb and 0xFF)
 }
 
+private fun isDark(color: Int) = maxOf(color shr 16, (color shr 8) and 0xFF, color and 0xFF) < 64
+
+/** The colour most of the page's outer edge has, or white if there is no such colour, and any other likely one. */
+private fun backgroundColors(pixels: IntArray, pageWidth: Int, pageHeight: Int): List<Int> {
+    val ring = maxOf(1, minOf(pageWidth, pageHeight) / 100)
+    // Four bits per channel, which puts slightly different shades of paper together.
+    val counts = IntArray(4096)
+    var total = 0
+    for (y in 0 until pageHeight) {
+        val isEdgeRow = y < ring || y >= pageHeight - ring
+        var x = 0
+        while (x < pageWidth) {
+            val color = onWhite(pixels[y * pageWidth + x])
+            counts[((color shr 12) and 0xF00) or ((color shr 8) and 0xF0) or ((color shr 4) and 0xF)]++
+            total++
+            x++
+            // Inner rows only contribute their two ends.
+            if (!isEdgeRow && x == ring) x = maxOf(x, pageWidth - ring)
+        }
+    }
+    val dominant = counts.indices.maxBy { counts[it] }
+
+    fun level(bits: Int) = when (bits) {
+        0 -> 0
+        15 -> 255
+        else -> bits * 16 + 8
+    }
+    val background = if (counts[dominant] * 4 < total) {
+        0xFFFFFF
+    } else {
+        (level(dominant shr 8) shl 16) or (level((dominant shr 4) and 0xF) shl 8) or level(dominant and 0xF)
+    }
+    val other = if (isDark(background)) 0xFFFFFF else 0
+    val otherCount = if (other == 0) counts[0] else counts[4095]
+    return if (otherCount * 12 >= total) listOf(background, other) else listOf(background)
+}
+
 /** The page in cells of [scale] x [scale] pixels, each holding how far it is from the background colour (0..255). */
-private class Mask(pixels: IntArray, pageWidth: Int, pageHeight: Int, scale: Int) {
+private class Mask(pixels: IntArray, pageWidth: Int, pageHeight: Int, scale: Int, background: Int) {
     val width = (pageWidth + scale - 1) / scale
     val height = (pageHeight + scale - 1) / scale
     val contrast = IntArray(width * height)
 
-    init {
-        measureContrast(pixels, pageWidth, pageHeight, scale)
-    }
+    /** Whether the page's background is black or close to it. Panels on it have no frames. */
+    val isDark = isDark(background)
 
-    private fun measureContrast(pixels: IntArray, pageWidth: Int, pageHeight: Int, scale: Int) {
-        val background = backgroundColor(pixels, pageWidth, pageHeight)
+    init {
         val red = background shr 16
         val green = (background shr 8) and 0xFF
         val blue = background and 0xFF
@@ -111,35 +156,6 @@ private class Mask(pixels: IntArray, pageWidth: Int, pageHeight: Int, scale: Int
     }
 
     fun isInk(cell: Int) = contrast[cell] > BACKGROUND_TOLERANCE
-
-    /** The colour most of the page's outer edge has, or white if there is no such colour. */
-    private fun backgroundColor(pixels: IntArray, pageWidth: Int, pageHeight: Int): Int {
-        val ring = maxOf(1, minOf(pageWidth, pageHeight) / 100)
-        // Four bits per channel, which puts slightly different shades of paper together.
-        val counts = IntArray(4096)
-        var total = 0
-        for (y in 0 until pageHeight) {
-            val isEdgeRow = y < ring || y >= pageHeight - ring
-            var x = 0
-            while (x < pageWidth) {
-                val color = onWhite(pixels[y * pageWidth + x])
-                counts[((color shr 12) and 0xF00) or ((color shr 8) and 0xF0) or ((color shr 4) and 0xF)]++
-                total++
-                x++
-                // Inner rows only contribute their two ends.
-                if (!isEdgeRow && x == ring) x = maxOf(x, pageWidth - ring)
-            }
-        }
-        val dominant = counts.indices.maxBy { counts[it] }
-        if (counts[dominant] * 4 < total) return 0xFFFFFF
-
-        fun level(bits: Int) = when (bits) {
-            0 -> 0
-            15 -> 255
-            else -> bits * 16 + 8
-        }
-        return (level(dominant shr 8) shl 16) or (level((dominant shr 4) and 0xF) shl 8) or level(dominant and 0xF)
-    }
 
     private companion object {
         const val BACKGROUND_TOLERANCE = 26
@@ -250,7 +266,11 @@ private inline fun regionWhere(width: Int, height: Int, contains: (cell: Int) ->
  * Cuts a page into panels. The background is flooded in from the margins, which leaves the panels as solid regions,
  * and regions that art or speech bubbles hold together are cut along the gutters and borders still visible.
  */
-private class PageCutter(private val mask: Mask) {
+private class PageCutter(
+    private val mask: Mask,
+    private val useBorders: Boolean,
+    private val cutAlongGutters: (PageRect) -> List<PageRect>,
+) {
     private val width = mask.width
     private val height = mask.height
 
@@ -273,7 +293,42 @@ private class PageCutter(private val mask: Mask) {
         val (large, scraps) = regions.partition { isPanelSized(it.bounds) }
         val panels = mergeNested(mergeFrameless(large)).toMutableList()
         addScraps(scraps.map { it.bounds }, panels)
-        return includeBubbles(mergeNested(panels))
+        val parts = mergeNested(panels).ifEmpty { listOf(PageRect(0, 0, width, height)) }.flatMap(cutAlongGutters)
+        return includeBubbles(dropShadows(joinSlivers(dropRepeated(parts))))
+    }
+
+    /** Drops texture in the margins of a black page, which has next to nothing bright in it. */
+    private fun dropShadows(panels: List<PageRect>): List<PageRect> {
+        if (!mask.isDark) return panels
+        val visible = panels.filter { panel ->
+            var bright = 0
+            for (y in panel.top until panel.bottom) {
+                for (x in panel.left until panel.right) if (mask.contrast[y * width + x] > BRIGHT) bright++
+            }
+            bright * 100L >= panel.area * 2
+        }
+        return visible.ifEmpty { panels }
+    }
+
+    /** Panels with slanted borders overlap, so cutting them can bring up the same piece twice. */
+    private fun dropRepeated(parts: List<PageRect>): List<PageRect> {
+        val result = mutableListOf<PageRect>()
+        for (part in parts.sortedByDescending { it.area }) {
+            if (result.none { overlap(part, it) * 100 >= part.area * 70 }) result += part
+        }
+        return result
+    }
+
+    /** Joins what is too narrow to be a panel, such as a sound effect beside one, with its neighbour. */
+    private fun joinSlivers(panels: List<PageRect>): List<PageRect> {
+        val (slivers, result) = panels.partition { minOf(it.width, it.height) * 100 < shortSide * 7 }
+        if (result.isEmpty()) return panels
+        val joined = result.toMutableList()
+        for (sliver in slivers) {
+            val nearest = joined.indices.minBy { distance(joined[it], sliver) }
+            joined[nearest] = union(joined[nearest], sliver)
+        }
+        return joined
     }
 
     /** The cells inside bubbles, letters included. */
@@ -344,7 +399,7 @@ private class PageCutter(private val mask: Mask) {
 
     /** A line drawn between two panels that have no gutter. */
     private fun sharedBorder(profile: Profile): Line? {
-        if (profile.bounds.area * 100 < pageWidth.toLong() * height * 8) return null
+        if (!useBorders || profile.bounds.area * 100 < pageWidth.toLong() * height * 8) return null
         return profile.lines.best(profile.strokes(), MIN_BORDER)
     }
 
@@ -730,6 +785,7 @@ private class PageCutter(private val mask: Mask) {
         const val MIN_OPEN_GUTTER = 0.6
         const val MIN_BORDER = 0.9
         const val DARK = 120
+        const val BRIGHT = 110
         const val MAX_STROKE = 5
 
         /** Slopes are tried in steps of this size, up to [MAX_SLOPE] steps to either side. */
