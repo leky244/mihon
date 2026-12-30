@@ -63,9 +63,9 @@ class MoodPickerTest {
     }
 
     @Test
-    fun `dark page needs silence to be tense`() {
-        assertEquals(Mood.TENSE, pick("Who is it?", darkness = 0.5f))
-        assertEquals(Mood.CALM, pick("So this is the shop you told me about last week.", darkness = 0.5f))
+    fun `slightly dark page needs silence to be tense`() {
+        assertEquals(Mood.TENSE, pick("Who is it?", darkness = 0.37f))
+        assertEquals(Mood.CALM, pick("So this is the shop you told me about last week.", darkness = 0.37f))
     }
 
     @Test
