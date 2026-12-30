@@ -919,6 +919,9 @@ private class StripCutter(private val pixels: IntArray, private val width: Int, 
     private val rows = (height + scale - 1) / scale
     private val maxHeight = columns * 16 / 10
 
+    /** A panel a little over [maxHeight] is better shown whole and slightly smaller than in two steps. */
+    private val maxWholeHeight = columns * 21 / 10
+
     /** How many sharp changes of colour there are along each row. Text and outlines have many. */
     private val edges = IntArray(rows)
 
@@ -1000,7 +1003,7 @@ private class StripCutter(private val pixels: IntArray, private val width: Int, 
     private fun splitTall(block: IntRange): List<IntRange> {
         val pieces = mutableListOf<IntRange>()
         var start = block.first
-        while (block.last - start + 1 > maxHeight) {
+        while (block.last - start + 1 > maxWholeHeight) {
             val remaining = block.last - start + 1
             val target = remaining / ((remaining + maxHeight - 1) / maxHeight)
             val end = start + maxHeight

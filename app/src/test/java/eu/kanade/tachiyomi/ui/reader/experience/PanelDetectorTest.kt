@@ -267,10 +267,21 @@ class PanelDetectorTest {
         val pieces = page.detect()
 
         assertEquals(3, pieces.size)
-        assertTrue(pieces.all { it.left == 0 && it.right == 800 && it.height <= 1280 })
+        assertTrue(pieces.all { it.left == 0 && it.right == 800 && it.height <= 800 * 2.1 })
         assertTrue(pieces[0].contains(PageRect(0, 100, 800, 900)))
         assertTrue(pieces[1].contains(PageRect(60, 1300, 740, 2000)))
         assertTrue(pieces[2].contains(PageRect(200, 2900, 600, 3500)))
+    }
+
+    @Test
+    fun `strip panel a little taller than a screen stays whole`() {
+        val page = Page(800, 3600)
+            .fill(PageRect(20, 100, 780, 1400), GRAY)
+            .fill(PageRect(20, 1700, 780, 3300), GRAY)
+
+        val panels = page.detect()
+
+        assertEquals(2, panels.size)
     }
 
     @Test
@@ -285,7 +296,7 @@ class PanelDetectorTest {
 
         val pieces = page.detect()
 
-        assertTrue(pieces.all { it.height <= 800 * 1.6 }) { "$pieces" }
+        assertTrue(pieces.all { it.height <= 800 * 2.1 }) { "$pieces" }
         assertEquals(0, pieces.first().top)
         assertEquals(6000, pieces.last().bottom)
         for ((piece, next) in pieces.zipWithNext()) {
