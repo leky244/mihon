@@ -22,6 +22,7 @@ class BubbleTextReader(
     // The current and the next page can be read at once, but share what was learned
     private val checkLock = Mutex()
     private var textCheck: TextCheck? = null
+    private var textRepair: TextRepair? = null
 
     /** How many milliseconds it took to find the bubbles of the last page. */
     val detectionDuration get() = detector.duration
@@ -60,7 +61,9 @@ class BubbleTextReader(
         detected: DetectedText,
     ): List<TextBlock> = withContext(Dispatchers.Default) {
         val check = textCheck ?: TextCheck(vocabulary.await()).also { textCheck = it }
-        val texts = check.group(blocks, detected.bubbles)
+        val repair = textRepair ?: TextRepair(vocabulary.await()).also { textRepair = it }
+        fun repaired(block: TextBlock) = block.copy(text = repair.repair(block.text))
+        val texts = check.group(blocks.map(::repaired), detected.bubbles)
         var tries = 0
         var changes = 0
         val chosen = texts.mapNotNull { text ->
@@ -70,6 +73,7 @@ class BubbleTextReader(
             // The space around it can hold a bit of the next bubble
             val blocksInArea = textReader.readEnlarged(content.bitmap, enlarge(textArea, content))
                 .filter { overlapArea(it.bounds, textArea) * 2 > area(it.bounds) }
+                .map(::repaired)
             val second = check.check(blocksInArea)
             val better = check.choose(text, second)
             if (better === second) changes++

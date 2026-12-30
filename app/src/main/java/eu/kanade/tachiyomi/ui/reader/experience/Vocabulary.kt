@@ -108,6 +108,9 @@ class Vocabulary(
         }
     }
 
+    /** Position of exactly this lowercase [word] in the list, or [Int.MAX_VALUE] if it is missing. */
+    fun rank(word: String): Int = ranks[word] ?: Int.MAX_VALUE
+
     fun markKnown(lemma: String) = knownWords.add(lemma.lowercase(Locale.ROOT))
 
     fun unmarkKnown(lemma: String) = knownWords.remove(lemma.lowercase(Locale.ROOT))
