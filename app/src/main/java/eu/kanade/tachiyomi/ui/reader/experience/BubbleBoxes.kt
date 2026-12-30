@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
  *
  * @property freeText lettering outside of bubbles, such as thoughts, captions and sound effects.
  */
-class DetectedText(val bubbles: List<PageRect>, val freeText: List<PageRect>) {
+data class DetectedText(val bubbles: List<PageRect>, val freeText: List<PageRect>) {
     companion object {
         val NONE = DetectedText(emptyList(), emptyList())
     }

@@ -42,7 +42,7 @@ class BubbleTextReader(
         } finally {
             detection.cancel()
         }
-        if (detected == null) logcat(LogPriority.INFO) { "Bubble detector was late" }
+        if (detected == null) logcat(LogPriority.INFO) { "Bubble detector gave nothing in time" }
         val bubblesAndText = detected ?: DetectedText.NONE
         val checked = checkLock.withLock { check(content, recognised, bubblesAndText) }
         return withContext(Dispatchers.Default) {
