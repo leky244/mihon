@@ -32,8 +32,9 @@ class BubbleBoxesTest {
 
     @Test
     fun `a page is turned into blue, green and red planes with padding`() {
-        val input = BubbleBoxes.toInput(IntArray(800 * 400) { 0xFF102030.toInt() }, 800, 400)
+        val input = BubbleBoxes.toInput(IntArray(448 * 224) { 0xFF102030.toInt() }, 448)
 
+        assertEquals(448 to 224, BubbleBoxes.scaledSize(800, 400))
         val plane = 448 * 448
         assertEquals(listOf(48f, 32f, 16f), listOf(input[0], input[plane], input[2 * plane]))
         assertEquals(48f, input[223 * 448 + 447])

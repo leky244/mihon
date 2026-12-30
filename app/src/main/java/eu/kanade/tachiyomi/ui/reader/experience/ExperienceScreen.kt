@@ -77,9 +77,13 @@ private suspend fun loadPage(page: ReaderPage, attempt: Int, rightToLeft: Boolea
     return LoadedPage(page, attempt, result)
 }
 
-private suspend fun BubbleTextReader.readBubbles(content: PageContent, rightToLeft: Boolean): PageText {
+private suspend fun BubbleTextReader.readBubbles(
+    content: PageContent,
+    rightToLeft: Boolean,
+    ahead: Boolean,
+): PageText {
     val bubblesByPanel = try {
-        read(content, rightToLeft)
+        read(content, rightToLeft, ahead)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -166,7 +170,7 @@ fun ExperienceScreen(
 
     val recognised by produceState<PageText?>(null, content) {
         if (content != null) {
-            value = preparedTexts.remove(content) ?: textReader.readBubbles(content, rightToLeft)
+            value = preparedTexts.remove(content) ?: textReader.readBubbles(content, rightToLeft, ahead = false)
         }
     }
     val text = recognised?.takeIf { it.content === content }
@@ -195,7 +199,7 @@ fun ExperienceScreen(
         preparedTexts.clear()
         preparedPages[nextIndex] = nextPage
         val nextContent = nextPage.result.getOrNull() ?: return@LaunchedEffect
-        val nextText = textReader.readBubbles(nextContent, rightToLeft)
+        val nextText = textReader.readBubbles(nextContent, rightToLeft, ahead = true)
         preparedTexts[nextContent] = nextText
         preparedBubbles = PageBubbles(nextIndex, nextText.bubblesByPanel.flatten())
     }

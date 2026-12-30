@@ -48,37 +48,22 @@ object BubbleBoxes {
         return tops.map { top -> PageRect(0, top, width, top + width) }
     }
 
-    /** Shrinks the ARGB [pixels] of a piece to the input of the detector: blue, green and red planes from 0 to 255. */
-    fun toInput(pixels: IntArray, width: Int, height: Int): FloatArray {
+    /** The size at which a piece of [width] by [height] fills the input. */
+    fun scaledSize(width: Int, height: Int): Pair<Int, Int> {
+        val scale = inputScale(width, height)
+        return (width * scale).roundToInt().coerceAtLeast(1) to (height * scale).roundToInt().coerceAtLeast(1)
+    }
+
+    /** Turns the ARGB [pixels] of a scaled piece into the input: blue, green and red planes from 0 to 255. */
+    fun toInput(pixels: IntArray, width: Int): FloatArray {
         val planeSize = INPUT_SIZE * INPUT_SIZE
         val input = FloatArray(3 * planeSize) { PADDING }
-        val scale = inputScale(width, height)
-        val scaledWidth = (width * scale).roundToInt().coerceIn(1, INPUT_SIZE)
-        val scaledHeight = (height * scale).roundToInt().coerceIn(1, INPUT_SIZE)
-        for (y in 0..<scaledHeight) {
-            val fromY = y * height / scaledHeight
-            val toY = maxOf(fromY + 1, (y + 1) * height / scaledHeight)
-            for (x in 0..<scaledWidth) {
-                val fromX = x * width / scaledWidth
-                val toX = maxOf(fromX + 1, (x + 1) * width / scaledWidth)
-                var red = 0
-                var green = 0
-                var blue = 0
-                // The average, because thin outlines would get lost by picking single pixels
-                for (sourceY in fromY..<toY) {
-                    for (sourceX in fromX..<toX) {
-                        val color = pixels[sourceY * width + sourceX]
-                        red += (color shr 16) and 0xFF
-                        green += (color shr 8) and 0xFF
-                        blue += color and 0xFF
-                    }
-                }
-                val count = ((toY - fromY) * (toX - fromX)).toFloat()
-                val index = y * INPUT_SIZE + x
-                input[index] = blue / count
-                input[planeSize + index] = green / count
-                input[2 * planeSize + index] = red / count
-            }
+        for (index in pixels.indices) {
+            val color = pixels[index]
+            val target = index / width * INPUT_SIZE + index % width
+            input[target] = (color and 0xFF).toFloat()
+            input[planeSize + target] = ((color shr 8) and 0xFF).toFloat()
+            input[2 * planeSize + target] = ((color shr 16) and 0xFF).toFloat()
         }
         return input
     }

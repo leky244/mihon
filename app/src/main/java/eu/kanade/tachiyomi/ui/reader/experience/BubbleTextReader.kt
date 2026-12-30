@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.io.Closeable
+import kotlin.time.Duration.Companion.seconds
 
 /** Reads the speech bubbles of a page and gives those that were read badly a second try. */
 class BubbleTextReader(
@@ -25,9 +26,13 @@ class BubbleTextReader(
 
     suspend fun prepare() = detector.prepare()
 
-    /** For each panel of [content], the text of its bubbles in reading order. */
-    suspend fun read(content: PageContent, rightToLeft: Boolean): List<List<String>> = coroutineScope {
-        val detection = async { detector.find(content.bitmap) }
+    /** For each panel of [content], the text of its bubbles in reading order. Pages read [ahead] can take longer. */
+    suspend fun read(
+        content: PageContent,
+        rightToLeft: Boolean,
+        ahead: Boolean,
+    ): List<List<String>> = coroutineScope {
+        val detection = async { detector.find(content.bitmap, if (ahead) 10.seconds else 1.5.seconds) }
         val recognised = textReader.read(content.bitmap)
         val detected = detection.await()
         val checked = checkLock.withLock { check(content, recognised, detected) }

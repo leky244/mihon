@@ -6,10 +6,15 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
+import androidx.core.graphics.scale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import tachiyomi.core.common.util.system.logcat
@@ -17,6 +22,7 @@ import java.io.Closeable
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.concurrent.Executors
+import kotlin.time.Duration
 
 /**
  * Finds speech bubbles on the device with a small model, ascon-bubble by drmzero (Apache License 2.0).
@@ -35,6 +41,7 @@ class BubbleDetector(context: Context, client: OkHttpClient) : Closeable {
         sha256 = "50801cf1f07cb3bdb72ef5cef946f7107004d1cddf099c3b08902e95f4038d64",
     )
     private val worker = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + worker)
 
     // Used only on the worker
     private val environment by lazy { OrtEnvironment.getEnvironment() }
@@ -52,42 +59,65 @@ class BubbleDetector(context: Context, client: OkHttpClient) : Closeable {
         }
     }
 
-    suspend fun find(bitmap: Bitmap): DetectedText {
+    /** Finds nothing if it would take longer than [maxWait]. */
+    suspend fun find(bitmap: Bitmap, maxWait: Duration): DetectedText {
         if (!model.exists()) return DetectedText.NONE
+        // On its own, because a piece that is being looked at can't be interrupted, but doesn't have to be waited for
+        val detection = scope.async { detect(bitmap) }
         return try {
-            withContext(worker) {
-                val openedSession = session ?: openSession().also { session = it }
-                val startedAt = SystemClock.elapsedRealtime()
-                val pieces = BubbleBoxes.findPieces(bitmap.width, bitmap.height)
-                val outputs = pieces.map { piece ->
-                    ensureActive()
-                    run(openedSession, bitmap, piece)
-                }
-                val detected = BubbleBoxes.merge(pieces, outputs, bitmap.height)
-                logcat(LogPriority.INFO) {
-                    "Bubble detector took ${SystemClock.elapsedRealtime() - startedAt} ms for ${pieces.size} pieces: " +
-                        "bubbles ${detected.bubbles}, free text ${detected.freeText}"
-                }
-                detected
-            }
+            val detected = withTimeoutOrNull(maxWait) { detection.await() }
+            if (detected == null) logcat(LogPriority.INFO) { "Bubble detector took longer than $maxWait" }
+            detected ?: DetectedText.NONE
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Bubble detector failed" }
             DetectedText.NONE
+        } finally {
+            detection.cancel()
         }
     }
 
     override fun close() {
+        scope.cancel()
         // After whatever the worker is still doing, as a session in use can't be closed
         worker.executor.execute { session?.close() }
         worker.close()
     }
 
-    private fun run(openedSession: OrtSession, bitmap: Bitmap, piece: PageRect): FloatArray {
-        val pixels = IntArray(piece.width * piece.height)
-        bitmap.getPixels(pixels, 0, piece.width, piece.left, piece.top, piece.width, piece.height)
-        val input = FloatBuffer.wrap(BubbleBoxes.toInput(pixels, piece.width, piece.height))
+    private fun CoroutineScope.detect(bitmap: Bitmap): DetectedText {
+        val openedSession = session ?: openSession().also { session = it }
+        val startedAt = SystemClock.elapsedRealtime()
+        val pieces = BubbleBoxes.findPieces(bitmap.width, bitmap.height)
+        var preparing = 0L
+        val outputs = pieces.map { piece ->
+            ensureActive()
+            val pieceStartedAt = SystemClock.elapsedRealtime()
+            val input = prepareInput(bitmap, piece)
+            preparing += SystemClock.elapsedRealtime() - pieceStartedAt
+            run(openedSession, input)
+        }
+        val detected = BubbleBoxes.merge(pieces, outputs, bitmap.height)
+        logcat(LogPriority.INFO) {
+            "Bubble detector took ${SystemClock.elapsedRealtime() - startedAt} ms, $preparing ms of it to prepare " +
+                "${pieces.size} pieces: bubbles ${detected.bubbles}, free text ${detected.freeText}"
+        }
+        return detected
+    }
+
+    private fun prepareInput(bitmap: Bitmap, piece: PageRect): FloatArray {
+        val (width, height) = BubbleBoxes.scaledSize(piece.width, piece.height)
+        var scaled = Bitmap.createBitmap(bitmap, piece.left, piece.top, piece.width, piece.height)
+        // By halves, because thin outlines would get lost in one big step
+        while (scaled.width >= 2 * width) scaled = scaled.scale(scaled.width / 2, scaled.height / 2)
+        scaled = scaled.scale(width, height)
+        val pixels = IntArray(width * height)
+        scaled.getPixels(pixels, 0, width, 0, 0, width, height)
+        return BubbleBoxes.toInput(pixels, width)
+    }
+
+    private fun run(openedSession: OrtSession, values: FloatArray): FloatArray {
+        val input = FloatBuffer.wrap(values)
         val side = BubbleBoxes.INPUT_SIZE.toLong()
         OnnxTensor.createTensor(environment, input, longArrayOf(1, 3, side, side)).use { images ->
             openedSession.run(mapOf(openedSession.inputNames.first() to images)).use { result ->
@@ -100,6 +130,8 @@ class BubbleDetector(context: Context, client: OkHttpClient) : Closeable {
     private fun openSession(): OrtSession {
         val options = OrtSession.SessionOptions()
         options.setIntraOpNumThreads(2)
+        // Threads that wait by spinning take the processor from the rest of the app
+        options.addConfigEntry("session.intra_op.allow_spinning", "0")
         return environment.createSession(model.path, options)
     }
 }
