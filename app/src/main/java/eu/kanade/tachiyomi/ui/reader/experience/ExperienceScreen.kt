@@ -274,7 +274,21 @@ fun ExperienceScreen(
     var spokenBubble by remember(text, panelIndex) { mutableStateOf<Int?>(null) }
     val subtitle = spokenBubble?.let { bubbles.getOrNull(it)?.text }?.takeIf { isAnime && subtitlesOn }
 
-    LaunchedEffect(pages, pageIndex) { onPageShown(pageIndex) }
+    SideEffect {
+        android.util.Log.i(
+            "ExperienceDiag",
+            "composed page=$pageIndex panel=$panelIndex loaded=${loaded?.page?.index} current=${current != null} " +
+                "content=${content != null} text=${text != null}",
+        )
+    }
+    LaunchedEffect(pages, pageIndex) {
+        android.util.Log.i("ExperienceDiag", "page effect runs for $pageIndex")
+        onPageShown(pageIndex)
+    }
+    DisposableEffect(pages, pageIndex) {
+        android.util.Log.i("ExperienceDiag", "page effect remembered for $pageIndex")
+        onDispose { android.util.Log.i("ExperienceDiag", "page effect forgotten") }
+    }
     LaunchedEffect(text) {
         if (text == null) return@LaunchedEffect
         audio.setMood(mood)
@@ -299,6 +313,7 @@ fun ExperienceScreen(
             pageIndex < pages.lastIndex -> {
                 panelIndex = 0
                 pageIndex++
+                android.util.Log.i("ExperienceDiag", "next page, now $pageIndex")
             }
             onNextChapter != null -> onNextChapter()
             else -> context.toast("Tohle je konec poslední kapitoly")

@@ -148,6 +148,10 @@ fail() {
     log "FAILED: $* (panel on screen: $SHOWN)"
     # What the test screen said last, which tells a step that didn't happen from a line that got lost
     section_log | grep -a 'ExperienceTest: ' | tail -n 6 | sed 's/^/    /' | tee -a "$OUT/steps.txt"
+    section_log | grep -aE 'ExperienceDiag|AndroidRuntime|System.err' | tail -n 40 | cut -c1-230 | sed 's/^/    D /' |
+        tee -a "$OUT/steps.txt"
+    tail -n 3 "$LOGCAT" | cut -c1-160 | sed 's/^/    log ends: /' | tee -a "$OUT/steps.txt"
+    date '+    now %H:%M:%S' | tee -a "$OUT/steps.txt"
     echo "- **Failed** ($SECTION): $*" >> "$OUT/summary.md"
     snap failed
     exit 1
