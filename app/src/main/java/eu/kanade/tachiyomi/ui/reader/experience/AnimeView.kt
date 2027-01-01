@@ -15,6 +15,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -155,6 +158,19 @@ private fun DrawScope.drawShot(shot: Shot, view: CameraView, alpha: Float, offse
             drawImage(shot.image, alpha = alpha, filterQuality = FilterQuality.Medium)
         }
     }
+
+    // The edges fade out, which hides a border that was found a little off and whatever is just past it
+    val fade = this.size.minDimension * EDGE_FADE
+    val across = Size(fade, bottom - top)
+    val down = Size(right - left, fade)
+    val fromLeft = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), left, left + fade)
+    val fromRight = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), right - fade, right)
+    val fromTop = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, top + fade)
+    val fromBottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), bottom - fade, bottom)
+    drawRect(fromLeft, Offset(left, top), across, alpha)
+    drawRect(fromRight, Offset(right - fade, top), across, alpha)
+    drawRect(fromTop, Offset(left, top), down, alpha)
+    drawRect(fromBottom, Offset(left, bottom - fade), down, alpha)
 }
 
 /** The stiffness of a spring that has all but arrived after [millis]. */
@@ -176,6 +192,9 @@ private val EaseInAndOut = CubicBezierEasing(0.45f, 0f, 0.55f, 1f)
 
 /** How near its view the camera has to be to stop, as a share of the way between two views. */
 private const val ARRIVED = 0.0005f
+
+/** Share of the shorter side of the screen over which the edges of a panel fade out. */
+private const val EDGE_FADE = 0.02f
 
 private const val PUSH_IN = 0.05f
 private const val PUSH_IN_MILLIS = 8000
