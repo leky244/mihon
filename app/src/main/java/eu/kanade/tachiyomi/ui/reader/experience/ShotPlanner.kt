@@ -5,8 +5,8 @@ import kotlin.math.abs
 /** How a shot takes over from the one before it. */
 enum class Transition(val millis: Int) {
     CUT(0),
-    SOFT_CUT(140),
-    DISSOLVE(450),
+    SOFT_CUT(220),
+    DISSOLVE(500),
     SLOW_DISSOLVE(900),
 
     /** Through black, where a new scene begins. */
@@ -41,7 +41,8 @@ object ShotPlanner {
 
     /**
      * The views the camera passes through on [panel]: where reading starts, each of [bubbles] in turn and where
-     * reading ends. They are all the same when the whole panel fits on the screen.
+     * reading ends. They are all the same when the whole panel fits on the screen. From one bubble to the next the
+     * camera moves no further than it takes to show the bubble, and not at all if it is on the screen already.
      *
      * @param fills whether the panel is enlarged past what fits, so that it takes up more of the screen.
      */
@@ -63,15 +64,22 @@ object ShotPlanner {
         val readingStart = if (rightToLeft) panel.right else panel.left
         val readingEnd = if (rightToLeft) panel.left else panel.right
         val first = view(readingStart.toFloat(), panel.top.toFloat())
-        val onBubbles = bubbles.map { view((it.left + it.right) / 2f, (it.top + it.bottom) / 2f) }
+        var camera = first
+        val onBubbles = bubbles.map { bubble ->
+            camera = view(
+                focusX = follow(camera.centreX, bubble.left, bubble.right, screenWidth / scale),
+                focusY = follow(camera.centreY, bubble.top, bubble.bottom, screenHeight / scale),
+            )
+            camera
+        }
         val last = view(readingEnd.toFloat(), panel.bottom.toFloat())
         return listOf(first) + onBubbles + last
     }
 
     /** How long the camera takes from one view to another on a screen of this size, in milliseconds. */
     fun moveMillis(from: CameraView, to: CameraView, screenWidth: Float, screenHeight: Float): Int {
+        if (from == to) return 0
         val screens = screensBetween(from, to, screenWidth, screenHeight)
-        if (screens < MIN_MOVE) return 0
         return (MOVE_MILLIS + screens * MOVE_MILLIS_PER_SCREEN).toInt().coerceAtMost(MAX_MOVE_MILLIS)
     }
 
@@ -97,7 +105,6 @@ object ShotPlanner {
         mood == Mood.ACTION -> Transition.CUT
         startsPage && startsScene -> Transition.DIP
         mood == Mood.SAD -> if (startsPage) Transition.SLOW_DISSOLVE else Transition.DISSOLVE
-        mood == Mood.TENSE -> if (startsPage) Transition.SOFT_CUT else Transition.CUT
         else -> if (startsPage) Transition.DISSOLVE else Transition.SOFT_CUT
     }
 
@@ -136,6 +143,18 @@ object ShotPlanner {
         return maxOf(fit, minOf(cover, fit * MAX_ENLARGEMENT, MAX_SCALE, readable))
     }
 
+    /**
+     * Where the middle of what is shown goes along one axis, so that a bubble from [start] to [end] is on the screen
+     * with some room around it: as near [centre], where it is now, as that allows.
+     */
+    private fun follow(centre: Float, start: Int, end: Int, shown: Float): Float {
+        val room = (end - start) * BUBBLE_ROOM
+        val from = start - room
+        val to = end + room
+        if (to - from >= shown) return (start + end) / 2f
+        return centre.coerceIn(to - shown / 2, from + shown / 2)
+    }
+
     /** The middle of what is shown along one axis: [focus], moved so that nothing outside the panel shows. */
     private fun centre(focus: Float, start: Int, end: Int, shown: Float): Float {
         val middle = (start + end) / 2f
@@ -154,9 +173,10 @@ object ShotPlanner {
 
     private const val WHOLE_PAGE_SHARE = 0.7f
 
-    /** Moves shorter than this share of the screen are not worth making. */
-    private const val MIN_MOVE = 0.03f
-    private const val MOVE_MILLIS = 350
-    private const val MOVE_MILLIS_PER_SCREEN = 900
-    private const val MAX_MOVE_MILLIS = 1200
+    /** Room kept around the lettering of a bubble, as a share of its size, for the balloon it is in. */
+    private const val BUBBLE_ROOM = 0.25f
+
+    private const val MOVE_MILLIS = 500
+    private const val MOVE_MILLIS_PER_SCREEN = 1600
+    private const val MAX_MOVE_MILLIS = 2600
 }

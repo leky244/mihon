@@ -56,16 +56,28 @@ class ShotPlannerTest {
     }
 
     @Test
-    fun `the camera stops on each bubble in turn`() {
+    fun `the camera goes only as far as it takes to show each bubble`() {
         val inTheMiddle = PageRect(550, 250, 650, 350)
         val atTheEdge = PageRect(110, 250, 210, 350)
 
         val shot = views(widePanel, inTheMiddle, atTheEdge)
 
         assertEquals(4, shot.size)
-        assertView(600f, 400f, 1.8f, shot[1])
+        // With a quarter of its size as room, the bubble starts at 525, which is the left edge of what is shown
+        assertView(525 + 277.78f, 400f, 1.8f, shot[1])
         // No further than the edge of the panel
         assertView(100 + 277.78f, 400f, 1.8f, shot[2])
+    }
+
+    @Test
+    fun `the camera stays where it is for a bubble that is on the screen`() {
+        val nearTheStart = PageRect(800, 250, 900, 350)
+        val nextToIt = PageRect(650, 250, 750, 350)
+
+        val shot = views(widePanel, nearTheStart, nextToIt)
+
+        assertEquals(shot[0], shot[1])
+        assertEquals(shot[1], shot[2])
     }
 
     @Test
@@ -135,8 +147,8 @@ class ShotPlannerTest {
         fun millis(from: CameraView, to: CameraView) = ShotPlanner.moveMillis(from, to, screenWidth, screenHeight)
 
         assertEquals(0, millis(shot[0], shot[0]))
-        assertTrue(millis(shot[0], shot[1]) in 350..<millis(shot[0], shot[2]))
-        assertEquals(1200, millis(CameraView(0f, 0f, 1f), CameraView(5000f, 0f, 1f)))
+        assertTrue(millis(shot[0], shot[1]) in 500..<millis(shot[0], shot[2]))
+        assertEquals(2600, millis(CameraView(0f, 0f, 1f), CameraView(5000f, 0f, 1f)))
     }
 
     @Test
@@ -162,7 +174,7 @@ class ShotPlannerTest {
     fun `panels follow each other the way the scene feels`() {
         assertEquals(Transition.SOFT_CUT, ShotPlanner.transition(Mood.CALM, startsPage = false, startsScene = false))
         assertEquals(Transition.DISSOLVE, ShotPlanner.transition(Mood.HAPPY, startsPage = true, startsScene = false))
-        assertEquals(Transition.CUT, ShotPlanner.transition(Mood.TENSE, startsPage = false, startsScene = false))
+        assertEquals(Transition.SOFT_CUT, ShotPlanner.transition(Mood.TENSE, startsPage = false, startsScene = false))
         assertEquals(Transition.DISSOLVE, ShotPlanner.transition(Mood.SAD, startsPage = false, startsScene = false))
         assertEquals(
             Transition.SLOW_DISSOLVE,

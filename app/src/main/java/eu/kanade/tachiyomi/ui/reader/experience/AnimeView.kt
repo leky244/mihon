@@ -2,9 +2,11 @@ package eu.kanade.tachiyomi.ui.reader.experience
 
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +54,9 @@ class Shot(
     val imageLeft = if (isCropped) panel.left else 0
     val imageTop = if (isCropped) panel.top else 0
 
+    /** Which of [views] the panel comes on with: on its first bubble, so that it doesn't start with a move. */
+    val startStage = if (views.size > 2) 1 else 0
+
     /** The view at a place between the views, such as 1.5 for halfway from the second to the third. */
     fun viewAt(position: Float): CameraView {
         val index = position.toInt().coerceIn(0, views.lastIndex)
@@ -86,7 +91,7 @@ fun AnimeView(shot: Shot, stage: Int, stageMillis: Int, isPlaying: Boolean, modi
     val arrival = remember(shot) {
         Animatable(if (outgoing == null || shot.transition == Transition.CUT) 1f else 0f)
     }
-    val position = remember(shot) { Animatable(0f) }
+    val position = remember(shot) { Animatable(shot.startStage.toFloat()) }
     val pushIn = remember(shot) { Animatable(0f) }
     val impact = remember(shot) { Animatable(if (shot.hasImpact) 1f else 0f) }
 
@@ -94,7 +99,15 @@ fun AnimeView(shot: Shot, stage: Int, stageMillis: Int, isPlaying: Boolean, modi
     LaunchedEffect(shot) { impact.animateTo(0f, tween(IMPACT_MILLIS, easing = LinearOutSlowInEasing)) }
     LaunchedEffect(shot, stage) {
         val target = stage.coerceIn(0, shot.views.lastIndex).toFloat()
-        position.animateTo(target, tween(stageMillis, easing = FastOutSlowInEasing))
+        if (shot.views.size == 2) {
+            // Across a panel without words, at an even pace
+            position.animateTo(target, tween(stageMillis, easing = EaseInAndOut))
+        } else if (stageMillis > 0) {
+            // A spring keeps its speed when the next bubble comes before the camera has arrived
+            position.animateTo(target, spring(Spring.DampingRatioNoBouncy, stiffnessFor(stageMillis), ARRIVED))
+        } else {
+            position.snapTo(target)
+        }
     }
     LaunchedEffect(shot, isPlaying) {
         if (!isPlaying) return@LaunchedEffect
@@ -130,12 +143,11 @@ fun AnimeView(shot: Shot, stage: Int, stageMillis: Int, isPlaying: Boolean, modi
 private fun DrawScope.drawShot(shot: Shot, view: CameraView, alpha: Float, offset: Offset) {
     val pageLeft = size.width / 2 - view.centreX * view.scale + offset.x
     val pageTop = size.height / 2 - view.centreY * view.scale + offset.y
-    clipRect(
-        left = pageLeft + shot.panel.left * view.scale,
-        top = pageTop + shot.panel.top * view.scale,
-        right = pageLeft + shot.panel.right * view.scale,
-        bottom = pageTop + shot.panel.bottom * view.scale,
-    ) {
+    val left = pageLeft + shot.panel.left * view.scale
+    val top = pageTop + shot.panel.top * view.scale
+    val right = pageLeft + shot.panel.right * view.scale
+    val bottom = pageTop + shot.panel.bottom * view.scale
+    clipRect(left, top, right, bottom) {
         withTransform({
             translate(pageLeft + shot.imageLeft * view.scale, pageTop + shot.imageTop * view.scale)
             scale(view.scale, view.scale, pivot = Offset.Zero)
@@ -145,6 +157,13 @@ private fun DrawScope.drawShot(shot: Shot, view: CameraView, alpha: Float, offse
     }
 }
 
+/** The stiffness of a spring that has all but arrived after [millis]. */
+private fun stiffnessFor(millis: Int): Float {
+    // Without bounce, a hundredth of the way is left after 6.64 divided by the square root of the stiffness, in seconds
+    val rate = 6640f / millis
+    return rate * rate
+}
+
 /** How far the picture is off its place while it trembles. [strength] falls from 1 to 0 as the tremble dies down. */
 private fun shake(strength: Float, screenSide: Float): Offset {
     if (strength <= 0f) return Offset.Zero
@@ -152,6 +171,11 @@ private fun shake(strength: Float, screenSide: Float): Offset {
     val turns = (1f - strength) * 2 * PI.toFloat()
     return Offset(reach * sin(turns * SHAKES_ACROSS), reach * sin(turns * SHAKES_DOWN))
 }
+
+private val EaseInAndOut = CubicBezierEasing(0.45f, 0f, 0.55f, 1f)
+
+/** How near its view the camera has to be to stop, as a share of the way between two views. */
+private const val ARRIVED = 0.0005f
 
 private const val PUSH_IN = 0.05f
 private const val PUSH_IN_MILLIS = 8000

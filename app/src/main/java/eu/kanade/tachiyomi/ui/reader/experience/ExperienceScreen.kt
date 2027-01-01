@@ -269,7 +269,7 @@ fun ExperienceScreen(
     }
     // The shot before stays on while the next page is loaded and read
     val shot = if (isAnime) readyShot ?: lastShot else null
-    var stage by remember(readyShot) { mutableIntStateOf(0) }
+    var stage by remember(readyShot) { mutableIntStateOf(readyShot?.startStage ?: 0) }
     var stageMillis by remember(readyShot) { mutableIntStateOf(0) }
     var spokenBubble by remember(text, panelIndex) { mutableStateOf<Int?>(null) }
     val subtitle = spokenBubble?.let { bubbles.getOrNull(it)?.text }?.takeIf { isAnime && subtitlesOn }
