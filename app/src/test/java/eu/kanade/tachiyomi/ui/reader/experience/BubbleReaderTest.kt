@@ -33,8 +33,18 @@ class BubbleReaderTest {
         )
     }
 
+    /** What the bubbles of each panel say. */
+    private fun readTexts(
+        blocks: List<TextBlock>,
+        panels: List<PageRect>,
+        rightToLeft: Boolean,
+        balloons: List<PageRect> = emptyList(),
+    ): List<List<String>> {
+        return BubbleReader.read(blocks, panels, rightToLeft, balloons).map { bubbles -> bubbles.map { it.text } }
+    }
+
     private fun readPage(blocks: List<TextBlock>, rightToLeft: Boolean = true): List<String> {
-        return BubbleReader.read(blocks, listOf(page), rightToLeft).single()
+        return readTexts(blocks, listOf(page), rightToLeft).single()
     }
 
     /** Reads a bubble with the given printed lines. */
@@ -201,7 +211,7 @@ class BubbleReaderTest {
 
         assertEquals(
             listOf(listOf("Stay behind me.", "Nobody is going to hurt you."), emptyList(), listOf("Thank you.")),
-            BubbleReader.read(inBottom + acrossGutter + inRight, listOf(right, left, bottom), rightToLeft = true),
+            readTexts(inBottom + acrossGutter + inRight, listOf(right, left, bottom), rightToLeft = true),
         )
     }
 
@@ -212,7 +222,7 @@ class BubbleReaderTest {
 
         assertEquals(
             listOf(emptyList(), listOf("I will be waiting for you at the gate.")),
-            BubbleReader.read(blocks, panels, rightToLeft = true),
+            readTexts(blocks, panels, rightToLeft = true),
         )
     }
 
@@ -226,7 +236,7 @@ class BubbleReaderTest {
 
         assertEquals(
             listOf(listOf("That night"), listOf("The next day")),
-            BubbleReader.read(blocks, panels, rightToLeft = true),
+            readTexts(blocks, panels, rightToLeft = true),
         )
     }
 
@@ -236,7 +246,7 @@ class BubbleReaderTest {
 
         assertEquals(
             listOf(emptyList(), listOf("Over here!")),
-            BubbleReader.read(listOf(line("OVER HERE!", centreX = 400, top = 1040)), panels, rightToLeft = true),
+            readTexts(listOf(line("OVER HERE!", centreX = 400, top = 1040)), panels, rightToLeft = true),
         )
     }
 
@@ -244,8 +254,8 @@ class BubbleReaderTest {
     fun `there is one entry per panel`() {
         val panels = listOf(page, PageRect(0, 0, 10, 10))
 
-        assertEquals(listOf(emptyList<String>(), emptyList()), BubbleReader.read(emptyList(), panels, true))
-        assertEquals(emptyList<List<String>>(), BubbleReader.read(listOf(line("HELLO", 300, 100)), emptyList(), true))
+        assertEquals(listOf(emptyList<String>(), emptyList()), readTexts(emptyList(), panels, true))
+        assertEquals(emptyList<List<String>>(), readTexts(listOf(line("HELLO", 300, 100)), emptyList(), true))
     }
 
     @Test
@@ -262,7 +272,7 @@ class BubbleReaderTest {
                 line(it, random.nextInt(0, 800), random.nextInt(0, 1200), random.nextInt(12, 40))
             }
 
-            val read = BubbleReader.read(blocks, panels, random.nextBoolean())
+            val read = readTexts(blocks, panels, random.nextBoolean())
 
             assertEquals(panels.size, read.size)
             assertEquals(words, read.flatten().flatMap { it.lowercase().split(' ') }.sorted())
@@ -377,7 +387,7 @@ class BubbleReaderTest {
                 )
             }
             val panel = PageRect(0, 0, 800 * scale, 1200 * scale)
-            assertEquals(expected, BubbleReader.read(scaled, listOf(panel), rightToLeft = true).single())
+            assertEquals(expected, readTexts(scaled, listOf(panel), rightToLeft = true).single())
         }
     }
 
@@ -400,7 +410,7 @@ class BubbleReaderTest {
         val lower = block("NO I AM", "COMING TOO", centreX = 300, top = 150)
         val balloons = listOf(PageRect(200, 90, 400, 148), PageRect(200, 148, 400, 210))
 
-        val separate = BubbleReader.read(listOf(upper, lower), listOf(page), true, balloons).single()
+        val separate = readTexts(listOf(upper, lower), listOf(page), true, balloons).single()
 
         assertEquals(listOf("Wait for me here", "No I am coming too"), separate)
         assertEquals(1, readPage(listOf(upper, lower)).size)
@@ -411,7 +421,7 @@ class BubbleReaderTest {
         val both = block("WAIT FOR ME", "NOT TODAY", centreX = 300, top = 100)
         val balloons = listOf(PageRect(200, 80, 400, 122), PageRect(200, 122, 400, 160))
 
-        val bubbles = BubbleReader.read(listOf(both), listOf(page), true, balloons).single()
+        val bubbles = readTexts(listOf(both), listOf(page), true, balloons).single()
 
         assertEquals(listOf("Wait for me", "Not today"), bubbles)
     }
@@ -420,7 +430,7 @@ class BubbleReaderTest {
     fun `widely spaced lines in one balloon belong together`() {
         val blocks = bubble("I WILL", "BE THERE", centreX = 300, top = 100, gap = 32)
 
-        val bubbles = BubbleReader.read(blocks, listOf(page), true, listOf(PageRect(200, 80, 400, 200))).single()
+        val bubbles = readTexts(blocks, listOf(page), true, listOf(PageRect(200, 80, 400, 200))).single()
 
         assertEquals(listOf("I will be there"), bubbles)
         assertEquals(2, readPage(blocks).size)

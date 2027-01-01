@@ -29,12 +29,12 @@ class BubbleTextReader(
 
     suspend fun prepare() = detector.prepare()
 
-    /** For each panel of [content], the text of its bubbles in reading order. Pages read [ahead] can take longer. */
+    /** For each panel of [content], its bubbles in reading order. Pages read [ahead] can take longer. */
     suspend fun read(
         content: PageContent,
         rightToLeft: Boolean,
         ahead: Boolean,
-    ): List<List<String>> {
+    ): List<List<SpeechBubble>> {
         val detection = detector.start(content.bitmap)
         val (recognised, detected) = try {
             val blocks = textReader.read(content.bitmap)

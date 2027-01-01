@@ -36,7 +36,7 @@ object BubbleReader {
     private const val SAME_LEVEL_DISTANCE = 2.0
 
     /**
-     * For each of [panels], the text of its speech bubbles in reading order, one cleaned string per bubble.
+     * For each of [panels], its speech bubbles in reading order, with their text cleaned.
      *
      * @param balloons where bubbles were seen, as far as it is known.
      */
@@ -45,12 +45,14 @@ object BubbleReader {
         panels: List<PageRect>,
         rightToLeft: Boolean,
         balloons: List<PageRect> = emptyList(),
-    ): List<List<String>> {
+    ): List<List<SpeechBubble>> {
         if (panels.isEmpty()) return emptyList()
 
         val bubbles = findBubbles(blocks, panels, balloons).groupBy { bubble -> findPanel(bubble.bounds, panels) }
         return panels.indices.map { index ->
-            sortForReading(bubbles[index].orEmpty(), rightToLeft).mapNotNull { SpeechText.clean(it.text) }
+            sortForReading(bubbles[index].orEmpty(), rightToLeft).mapNotNull { bubble ->
+                SpeechText.clean(bubble.text)?.let { SpeechBubble(it, bubble.bounds) }
+            }
         }
     }
 

@@ -25,3 +25,6 @@ fun enclose(rects: List<PageRect>): PageRect {
 
 /** A block of recognised text, e.g. one speech bubble. */
 data class TextBlock(val text: String, val bounds: PageRect)
+
+/** What one speech bubble says, as a sentence, and where its lettering is. */
+data class SpeechBubble(val text: String, val bounds: PageRect)

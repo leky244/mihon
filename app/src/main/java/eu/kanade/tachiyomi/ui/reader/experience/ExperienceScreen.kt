@@ -63,7 +63,9 @@ private class LoadedPage(val page: ReaderPage, val attempt: Int, val result: Res
 
 private class PageBubbles(val pageIndex: Int, val bubbles: List<String>)
 
-private class PageText(val content: PageContent, val bubblesByPanel: List<List<String>>)
+private class PageText(val content: PageContent, val bubblesByPanel: List<List<SpeechBubble>>) {
+    val texts: List<String> get() = bubblesByPanel.flatten().map { it.text }
+}
 
 private suspend fun loadPage(
     page: ReaderPage,
@@ -193,14 +195,13 @@ fun ExperienceScreen(
     val bubbles = text?.bubblesByPanel?.getOrNull(panelIndex).orEmpty()
     val hardWords = remember(bubbles, vocabulary, knownRevision) {
         // One bubble at a time, or the capital that starts the next one would be taken for a name
-        bubbles.flatMap { vocabulary?.findHardWords(it).orEmpty() }.distinctBy { it.lemma }
+        bubbles.flatMap { vocabulary?.findHardWords(it.text).orEmpty() }.distinctBy { it.lemma }
     }
 
     LaunchedEffect(pages, pageIndex) { onPageShown(pageIndex) }
     LaunchedEffect(text) {
         if (text == null) return@LaunchedEffect
-        val pageBubbles = text.bubblesByPanel.flatten()
-        audio.setMood(moodTracker.next(pageBubbles, text.content.darkness, text.content.panels.size))
+        audio.setMood(moodTracker.next(text.texts, text.content.darkness, text.content.panels.size))
         val nextIndex = pageIndex + 1
         if (nextIndex > pages.lastIndex) return@LaunchedEffect
         val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft, panelFinder, ahead = true)
@@ -210,7 +211,7 @@ fun ExperienceScreen(
         val nextContent = nextPage.result.getOrNull() ?: return@LaunchedEffect
         val nextText = textReader.readBubbles(nextContent, rightToLeft, ahead = true)
         preparedTexts[nextContent] = nextText
-        preparedBubbles = PageBubbles(nextIndex, nextText.bubblesByPanel.flatten())
+        preparedBubbles = PageBubbles(nextIndex, nextText.texts)
     }
 
     fun next() {
@@ -291,7 +292,7 @@ fun ExperienceScreen(
     LaunchedEffect(usesNeuralVoice) { audio.neuralVoice = neuralVoice.takeIf { usesNeuralVoice } }
     LaunchedEffect(text, panelIndex, readAloud, usesNeuralVoice, voiceState, preparedBubbles) {
         if (!readAloud || !usesNeuralVoice || voiceState != NeuralVoice.State.Ready) return@LaunchedEffect
-        val onThisPage = text?.bubblesByPanel?.drop(panelIndex)?.flatten().orEmpty()
+        val onThisPage = text?.bubblesByPanel?.drop(panelIndex)?.flatten().orEmpty().map { it.text }
         val onNextPage = preparedBubbles?.takeIf { it.pageIndex == pageIndex + 1 }?.bubbles.orEmpty()
         neuralVoice.prepare(onThisPage + onNextPage)
     }
@@ -315,7 +316,7 @@ fun ExperienceScreen(
             delay(2000)
         } else {
             val finished = CompletableDeferred<Boolean>()
-            audio.speak(bubbles) { finished.complete(it) }
+            audio.speak(bubbles.map { it.text }) { finished.complete(it) }
             // Leave time to read when the voice failed
             delay(if (finished.await()) 500 else 3000)
         }
