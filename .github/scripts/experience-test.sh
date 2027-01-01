@@ -4,6 +4,8 @@
 #
 #   experience-test.sh <x86_64 debug apk> [output folder]
 #
+# SECTIONS, when set, names the sections to run, separated by spaces: SECTIONS='reading anime'.
+#
 # It replaces the debug app and its data on the emulator. The screen is opened by ExperienceTestActivity with generated
 # pages. Every panel on them has its own colour, which is how a screenshot tells which panel is shown.
 #
@@ -105,6 +107,34 @@ print(visible[0] if len(visible) == 1 and counts[visible[0]] > total * 0.05 else
 PYTHON
 )
 
+# Turns a raw screenshot into a PNG with every n-th pixel, small enough to be printed into the log
+SMALL_PNG=$(
+    cat <<'PYTHON'
+import struct, sys, zlib
+
+step = int(sys.argv[1])
+data = sys.stdin.buffer.read()
+if len(data) < 16:
+    sys.exit(1)
+width, height = struct.unpack("<II", data[:8])
+start = len(data) - width * height * 4
+rows = []
+for y in range(0, height, step):
+    row = data[start + y * width * 4:start + (y + 1) * width * 4]
+    pixels = zip(row[0::4 * step], row[1::4 * step], row[2::4 * step])
+    rows.append(b"\x00" + bytes(value for pixel in pixels for value in pixel))
+
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+header = struct.pack(">IIBBBBB", (len(rows[0]) - 1) // 3, len(rows), 8, 2, 0, 0, 0)
+picture = zlib.compress(b"".join(rows), 9)
+sys.stdout.buffer.write(
+    b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", picture) + chunk(b"IEND", b"")
+)
+PYTHON
+)
+
 log() {
     printf '%(%H:%M:%S)T %s\n' -1 "$*" | tee -a "$OUT/steps.txt"
 }
@@ -116,6 +146,8 @@ warn() {
 
 fail() {
     log "FAILED: $* (panel on screen: $SHOWN)"
+    # What the test screen said last, which tells a step that didn't happen from a line that got lost
+    section_log | grep -a 'ExperienceTest: ' | tail -n 6 | sed 's/^/    /' | tee -a "$OUT/steps.txt"
     echo "- **Failed** ($SECTION): $*" >> "$OUT/summary.md"
     snap failed
     exit 1
@@ -181,6 +213,10 @@ shot() {
     SHOTS=$((SHOTS + 1))
     SHOT_NAME="$OUT/$SECTION-$(printf '%02d' "$SHOTS")-$1"
     adb exec-out screencap -p < /dev/null > "$SHOT_NAME.png"
+    # The uploaded files can't be read through the API, the log can
+    if [[ $SECTION == anime || $1 == failed ]]; then
+        adb exec-out screencap < /dev/null | python3 -c "$SMALL_PNG" 3 > "$SHOT_NAME.small.png"
+    fi
 }
 
 snap() {
@@ -465,22 +501,25 @@ anime() {
     wait_for 40 'the controls after a tap in the middle' see "$SEL_READING_ON"
     wait_for 15 'a panel' panel_is_at_least 0
     stopped_at=$SHOWN
+    log "Paused on panel $stopped_at"
     snap paused
     sleep 8 # longer than a panel without words stays
     panel_is "$stopped_at" || fail "It was paused on panel $stopped_at but went on"
-    tap_label 20 'the menu' "$SEL_MORE"
-    wait_for 20 'the subtitles in the menu' see "$SEL_SUBTITLES"
-    snap menu
-    device input keyevent KEYCODE_BACK
 
     tap_forward
+    sleep 1
+    shot resumed
     wait_for 300 'it to play on after the pause' panel_is_at_least $((stopped_at + 1))
+    log "Played on to panel $SHOWN"
     shot played-on
 
     tap_forward
     toggle 'the reading button' "$SEL_READING"
     ! is_on || fail 'Reading stayed on'
     snap stopped
+    tap_label 20 'the menu' "$SEL_MORE"
+    wait_for 20 'the subtitles in the menu' see "$SEL_SUBTITLES"
+    snap menu
 }
 
 # There and back within a page and across two pages
@@ -558,6 +597,7 @@ main_screen() {
 
 # Runs in a subshell, so that fail and skip end only this section and the others still run
 run_section() {
+    [[ -z ${SECTIONS:-} || " $SECTIONS " == *" $1 "* ]] || return 0
     SECTION=$1
     log "== $SECTION"
     (
@@ -656,12 +696,22 @@ annotate() {
 }
 if [[ -n ${GITHUB_ACTIONS:-} ]]; then
     annotate Summary < "$OUT/summary.md"
-    annotate Steps < <(tail -n 150 "$OUT/steps.txt")
+    # Without what starting an activity prints
+    annotate Steps < <(
+        grep -vE '^(Starting|Status|LaunchState|Activity|TotalTime|WaitTime|Complete)' "$OUT/steps.txt" | tail -n 150
+    )
     annotate Crashes < <(adb logcat -b crash -d < /dev/null)
     annotate Voice < <(grep 'Neural voice' "$LOGCAT" | tail -n 40)
     annotate Bubbles < <(grep -E 'Bubble (detector|check)' "$LOGCAT" | head -n 60)
     annotate Panels < <(grep -E 'Panel finder' "$LOGCAT" | head -n 60)
     annotate Device < "$OUT/device.txt"
     annotate App < <(grep -E ' [EW] .*(app\.mihon|Experience|TextToSpeech|mlkit|MediaPlayer)' "$LOGCAT" | tail -n 60)
+
+    echo '::group::Screenshots'
+    for small in "$OUT"/*.small.png; do
+        [[ -s $small ]] || continue
+        base64 -w 2000 "$small" | sed "s|^|SHOT $(basename "$small" .small.png) |"
+    done
+    echo '::endgroup::'
 fi
 [[ -z $FAILED ]]

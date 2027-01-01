@@ -1,6 +1,10 @@
 name: Experience APK
 on:
   workflow_dispatch:
+    inputs:
+      sections:
+        description: Sections of the emulator test to run, separated by spaces. All of them when empty.
+        required: false
   push:
     branches:
       - experience-mode
@@ -144,6 +148,8 @@ jobs:
             || { tail -n 50 results/emulator.log; exit 1; }
 
       - name: Try experience mode
+        env:
+          SECTIONS: ${{ inputs.sections }}
         run: bash .github/scripts/experience-test.sh apk/app-x86_64-debug.apk results
 
       - name: Upload screenshots and logs
