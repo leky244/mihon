@@ -30,7 +30,8 @@ import tachiyomi.domain.chapter.model.Chapter
  *
  * Driven by .github/scripts/experience-test.sh, which relies on what is logged here:
  * `adb shell am start -n app.mihon.dev/eu.kanade.tachiyomi.ui.reader.experience.ExperienceTestActivity`,
- * with `--ez left_to_right true` for the other reading direction and `--ei page 3` to start on the third page.
+ * with `--ez left_to_right true` for the other reading direction, `--ei page 3` to start on the third page and
+ * `--ez anime true` to read aloud with the anime look.
  */
 class ExperienceTestActivity : BaseActivity() {
 
@@ -42,6 +43,8 @@ class ExperienceTestActivity : BaseActivity() {
         val startIndex = intent.getIntExtra("page", 1) - 1
         // The graph keeps its own store private; this one reads and writes the same preferences
         val preferences = AndroidPreferenceStore(applicationContext)
+        // Only where the script asks for it, so that the rest of it sees the panels the way it expects them
+        preferences.getBoolean("experience_anime", true).set(intent.getBooleanExtra("anime", false))
 
         setComposeContent {
             val pages by produceState<List<ReaderPage>?>(null) {

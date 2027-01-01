@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.reader.experience
 
 import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -14,17 +15,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,11 +43,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import eu.kanade.tachiyomi.network.NetworkHelper
@@ -107,8 +121,13 @@ private fun loadVocabulary(context: Context, store: PreferenceStore): Vocabulary
     }
 }
 
+/** How long a panel stays while it is read aloud without the anime look. */
+private val READING_PACE = Pace(leadIn = 500, withoutWords = 2000, leadOut = 500)
+
 /**
- * Full screen panel by panel reading of one chapter, with music, read aloud and word tips.
+ * Full screen panel by panel reading of one chapter, with music, read aloud and word tips. While it reads aloud it
+ * can play like anime: the panel fills the screen, the camera follows the bubble being read and the controls stay
+ * away until the middle of the screen is tapped, which also pauses.
  *
  * @param onPageShown called with every page shown, so reading progress is kept.
  * @param onNextChapter switches [pages] to the next chapter; null on the last one.
@@ -130,10 +149,17 @@ fun ExperienceScreen(
     val readAloudPreference = remember { preferences.getBoolean("experience_read_aloud", false) }
     val neuralVoicePreference = remember { preferences.getBoolean("experience_neural_voice", true) }
     val voiceOfferedPreference = remember { preferences.getBoolean("experience_neural_voice_offered", false) }
+    val animePreference = remember { preferences.getBoolean("experience_anime", true) }
+    val subtitlesPreference = remember { preferences.getBoolean("experience_subtitles", true) }
+    val animeHintPreference = remember { preferences.getBoolean("experience_anime_hint_shown", false) }
     val folder by folderPreference.collectAsState()
     val musicOn by musicPreference.collectAsState()
     val readAloud by readAloudPreference.collectAsState()
     val usesNeuralVoice by neuralVoicePreference.collectAsState()
+    val animeOn by animePreference.collectAsState()
+    val subtitlesOn by subtitlesPreference.collectAsState()
+    // Reading aloud is what moves the picture along
+    val isAnime = animeOn && readAloud
 
     val audio = remember { ExperienceAudio(context.applicationContext) }
     val moodTracker = remember { MoodTracker() }
@@ -162,6 +188,10 @@ fun ExperienceScreen(
     var selectedWord by remember { mutableStateOf<HardWord?>(null) }
     var knownRevision by remember { mutableIntStateOf(0) }
     var inForeground by remember { mutableStateOf(true) }
+    var mood by remember { mutableStateOf(Mood.CALM) }
+    var isPaused by remember { mutableStateOf(false) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var lastShot by remember { mutableStateOf<Shot?>(null) }
 
     // The page after the current one, prepared while that is being read
     val preparedPages = remember(pages) { mutableMapOf<Int, LoadedPage>() }
@@ -181,7 +211,11 @@ fun ExperienceScreen(
 
     val recognised by produceState<PageText?>(null, content) {
         if (content != null) {
-            value = preparedTexts.remove(content) ?: textReader.readBubbles(content, rightToLeft, ahead = false)
+            val pageText = preparedTexts.remove(content)
+                ?: textReader.readBubbles(content, rightToLeft, ahead = false)
+            // Together with the text, so that the first panel of the page is already cut in its mood
+            mood = moodTracker.next(pageText.texts, content.darkness, content.panels.size)
+            value = pageText
         }
     }
     val text = recognised?.takeIf { it.content === content }
@@ -198,10 +232,50 @@ fun ExperienceScreen(
         bubbles.flatMap { vocabulary?.findHardWords(it.text).orEmpty() }.distinctBy { it.lemma }
     }
 
+    val readyShot = remember(content, panel, text, viewport, isAnime) {
+        if (!isAnime || content == null || panel == null || text == null || viewport == IntSize.Zero) {
+            null
+        } else {
+            val startsPage = lastShot?.content !== content
+            Shot(
+                content = content,
+                panel = panel,
+                views = ShotPlanner.views(
+                    panel = panel,
+                    bubbles = bubbles.map { it.bounds },
+                    rightToLeft = rightToLeft,
+                    screenWidth = viewport.width.toFloat(),
+                    screenHeight = viewport.height.toFloat(),
+                    fills = !ShotPlanner.isWholePage(panel, content.bitmap.width, content.bitmap.height),
+                ),
+                mood = mood,
+                transition = ShotPlanner.transition(
+                    mood = mood,
+                    startsPage = startsPage,
+                    startsScene = startsPage && lastShot?.mood != mood,
+                ),
+                hasImpact = ShotPlanner.hasImpact(mood, bubbles.map { it.text }),
+            )
+        }
+    }
+    SideEffect {
+        if (!isAnime) {
+            lastShot = null
+        } else if (readyShot != null) {
+            lastShot = readyShot
+        }
+    }
+    // The shot before stays on while the next page is loaded and read
+    val shot = if (isAnime) readyShot ?: lastShot else null
+    var stage by remember(readyShot) { mutableIntStateOf(0) }
+    var stageMillis by remember(readyShot) { mutableIntStateOf(0) }
+    var spokenBubble by remember(text, panelIndex) { mutableStateOf<Int?>(null) }
+    val subtitle = spokenBubble?.let { bubbles.getOrNull(it)?.text }?.takeIf { isAnime && subtitlesOn }
+
     LaunchedEffect(pages, pageIndex) { onPageShown(pageIndex) }
     LaunchedEffect(text) {
         if (text == null) return@LaunchedEffect
-        audio.setMood(moodTracker.next(text.texts, text.content.darkness, text.content.panels.size))
+        audio.setMood(mood)
         val nextIndex = pageIndex + 1
         if (nextIndex > pages.lastIndex) return@LaunchedEffect
         val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft, panelFinder, ahead = true)
@@ -240,7 +314,13 @@ fun ExperienceScreen(
     }
 
     // pointerInput keeps its first lambda, so reach the current state through this
-    val onTap by rememberUpdatedState { isBackZone: Boolean -> if (isBackZone) previous() else next() }
+    val onTap by rememberUpdatedState { fromStart: Float, width: Float ->
+        when {
+            fromStart < width / 3 -> previous()
+            isAnime && fromStart < width * 2 / 3 -> isPaused = !isPaused
+            else -> next()
+        }
+    }
     val advance by rememberUpdatedState { next() }
 
     fun useMusicFolder(uri: String) {
@@ -306,19 +386,62 @@ fun ExperienceScreen(
         wasDownloadingVoice = isDownloadingVoice
     }
 
-    val isReading = readAloud && inForeground && selectedWord == null && !offersVoice
+    LaunchedEffect(isAnime) {
+        if (!isAnime) {
+            isPaused = false
+        } else if (!animeHintPreference.get()) {
+            animeHintPreference.set(true)
+            context.toast("Ťukni doprostřed pro pauzu a ovládání", Toast.LENGTH_LONG)
+        }
+    }
+
+    val isReading = readAloud && inForeground && selectedWord == null && !offersVoice && !isPaused
     // With reading on, the pages play by themselves; an open word dialog pauses them
-    LaunchedEffect(text, panelIndex, isReading) {
+    LaunchedEffect(text, panelIndex, isReading, readyShot) {
         audio.stopSpeaking()
-        if (!isReading || text == null) return@LaunchedEffect
-        delay(500)
+        spokenBubble = null
+        // The anime look times the panel by its shot, which takes the size of the screen
+        if (!isReading || text == null || (isAnime && readyShot == null)) return@LaunchedEffect
+
+        val views = readyShot?.views.orEmpty()
+        val screenWidth = viewport.width.toFloat()
+        val screenHeight = viewport.height.toFloat()
+        fun moveCamera(target: Int) {
+            if (views.isEmpty()) return
+            val from = views[stage.coerceIn(views.indices)]
+            val to = views[target.coerceIn(views.indices)]
+            stageMillis = ShotPlanner.moveMillis(from, to, screenWidth, screenHeight)
+            stage = target
+        }
+
+        val pace = if (isAnime) ShotPlanner.pace(mood) else READING_PACE
+        delay(pace.leadIn)
         if (bubbles.isEmpty()) {
-            delay(2000)
+            // The camera crosses a panel that doesn't fit the screen while it is on
+            val screens = if (views.isEmpty()) {
+                0f
+            } else {
+                ShotPlanner.screensBetween(views.first(), views.last(), screenWidth, screenHeight)
+            }
+            val stay = pace.withoutWords + (screens * CROSSING_MILLIS_PER_SCREEN).toLong()
+            stageMillis = stay.toInt()
+            stage = views.lastIndex.coerceAtLeast(0)
+            delay(stay)
         } else {
             val finished = CompletableDeferred<Boolean>()
-            audio.speak(bubbles.map { it.text }) { finished.complete(it) }
-            // Leave time to read when the voice failed
-            delay(if (finished.await()) 500 else 3000)
+            audio.speak(
+                texts = bubbles.map { it.text },
+                onStart = { index ->
+                    spokenBubble = index
+                    moveCamera(index + 1)
+                },
+                onComplete = { finished.complete(it) },
+            )
+            val wasRead = finished.await()
+            spokenBubble = null
+            moveCamera(views.lastIndex)
+            // Leave time to read when the voice failed, and to see the end of the panel when the camera goes there
+            delay(if (wasRead) maxOf(pace.leadOut, stageMillis + AFTER_MOVE_MILLIS) else 3000)
         }
         advance()
     }
@@ -327,35 +450,9 @@ fun ExperienceScreen(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .keepScreenOn()
-                .safeDrawingPadding(),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .pointerInput(rightToLeft) {
-                        detectTapGestures { offset ->
-                            val fromStart = if (rightToLeft) size.width - offset.x else offset.x
-                            onTap(fromStart < size.width / 3)
-                        }
-                    },
-            ) {
-                when {
-                    current == null -> LoadingIndicator()
-                    content == null -> LoadError(
-                        message = current.exceptionOrNull()?.message,
-                        onRetry = { attempt++ },
-                    )
-                    panel != null -> PanelView(content, panel)
-                }
-            }
+        HideSystemBars(hidden = isAnime)
 
+        val controls = @Composable {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -382,6 +479,10 @@ fun ExperienceScreen(
                     audio.setMusicFolder(null)
                     if (musicOn) audio.play()
                 },
+                animeOn = animeOn,
+                onToggleAnime = { animePreference.set(!animeOn) },
+                subtitlesOn = subtitlesOn,
+                onToggleSubtitles = { subtitlesPreference.set(!subtitlesOn) },
                 voiceState = voiceState,
                 voiceSpeed = voiceSpeed,
                 detectionDuration = detectionDuration,
@@ -391,6 +492,55 @@ fun ExperienceScreen(
                 onToggleNeuralVoice = { neuralVoicePreference.set(!usesNeuralVoice) },
                 onClose = onClose,
             )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .keepScreenOn()
+                .safeDrawingPadding(),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onSizeChanged { viewport = it }
+                        .pointerInput(rightToLeft) {
+                            detectTapGestures { offset ->
+                                val fromStart = if (rightToLeft) size.width - offset.x else offset.x
+                                onTap(fromStart, size.width.toFloat())
+                            }
+                        },
+                ) {
+                    when {
+                        current != null && content == null -> LoadError(
+                            message = current.exceptionOrNull()?.message,
+                            onRetry = { attempt++ },
+                        )
+                        isAnime -> {
+                            if (shot != null) AnimeView(shot, stage, stageMillis, isPlaying = isReading)
+                            if (current == null || shot == null) LoadingIndicator()
+                        }
+                        current == null -> LoadingIndicator()
+                        content != null && panel != null -> PanelView(content, panel)
+                    }
+                }
+                if (!isAnime) controls()
+            }
+
+            // Over the picture, so that it keeps its size when they come and go
+            if (isAnime) {
+                val hasFailed = current != null && content == null
+                Column(modifier = Modifier.align(Alignment.BottomCenter)) {
+                    if (subtitle != null) Subtitle(subtitle)
+                    if (isPaused || hasFailed) {
+                        Column(modifier = Modifier.background(Color.Black.copy(alpha = 0.75f))) { controls() }
+                    }
+                }
+            }
         }
 
         if (offersVoice) {
@@ -415,6 +565,43 @@ fun ExperienceScreen(
                 onDismiss = { selectedWord = null },
             )
         }
+    }
+}
+
+/** Keeps the status and navigation bars of the dialog this is in out of the picture while [hidden]. */
+@Composable
+private fun HideSystemBars(hidden: Boolean) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    DisposableEffect(window, hidden) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (hidden) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+}
+
+/** What is being said, the way anime shows it. */
+@Composable
+private fun Subtitle(text: String) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
     }
 }
 
@@ -465,6 +652,10 @@ private fun ControlBar(
     onPickMusicFolder: () -> Unit,
     onNextTrack: () -> Unit,
     onUseBuiltInMusic: () -> Unit,
+    animeOn: Boolean,
+    onToggleAnime: () -> Unit,
+    subtitlesOn: Boolean,
+    onToggleSubtitles: () -> Unit,
     voiceState: NeuralVoice.State,
     voiceSpeed: Float?,
     detectionDuration: Long?,
@@ -504,6 +695,8 @@ private fun ControlBar(
         Box {
             BarButton("Víc", onClick = { menuOpen = true })
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                MenuItem(if (animeOn) "Vypnout anime režim" else "Zapnout anime režim", onToggleAnime)
+                if (animeOn) MenuItem(if (subtitlesOn) "Vypnout titulky" else "Zapnout titulky", onToggleSubtitles)
                 MenuItem("Hudba z mé složky", onPickMusicFolder)
                 if (hasOwnMusic) {
                     MenuItem("Další skladba", onNextTrack)
@@ -538,3 +731,9 @@ private fun BarButton(label: String, onClick: () -> Unit) {
         Text(label, maxLines = 1)
     }
 }
+
+/** How much longer a panel without words stays for every screen the camera has to cross on it. */
+private const val CROSSING_MILLIS_PER_SCREEN = 900
+
+/** How long the end of a panel is shown once the camera got there. */
+private const val AFTER_MOVE_MILLIS = 200L

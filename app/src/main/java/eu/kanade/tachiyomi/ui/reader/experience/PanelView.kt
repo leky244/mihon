@@ -110,7 +110,8 @@ private inline fun DrawScope.drawFitted(view: Rect, zoom: Float, crossinline dra
 
 private fun PageRect.toRect() = Rect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat())
 
-private const val MAX_TEXTURE_SIDE = 4096
+/** Pages with a longer side can't be drawn as one picture on every phone. */
+const val MAX_TEXTURE_SIDE = 4096
 private const val WHOLE_PAGE_MILLIS = 700L
 private const val MOVE_MILLIS = 550
 private const val DRIFT_MILLIS = 6000

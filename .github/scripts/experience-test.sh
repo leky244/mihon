@@ -19,6 +19,7 @@ SEL_VOICE_DECLINE='^Teď ne$'
 SEL_READING_ON='^Čtení: ano$'
 SEL_MORE='^Víc$'
 SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
+SEL_SUBTITLES='^(Vypnout|Zapnout) titulky$'
 SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
 SEL_PANELS='^Hledání oken: [0-9]+ ms na stránku$'
 SEL_DETECTION='^Hledání bublin: [0-9]+ ms na stránku$'
@@ -435,6 +436,53 @@ better_voice() {
     snap speed
 }
 
+# Reading aloud with the anime look. The picture keeps moving, so the screen can only be read while it is paused
+anime() {
+    local second stopped_at
+    open_test_screen 1 --ez anime true
+    SPOKEN=''
+    tap_label 20 'the reading button' "$SEL_READING"
+    if until_true 4 see "$SEL_VOICE_DECLINE"; then tap_found; fi
+    sleep 1
+    shot started
+    if ! until_true 300 reading_reached $((CURRENT + 1)); then
+        if log_has "$LOG_NO_VOICE"; then skip 'This emulator has no English voice'; fi
+        fail 'The anime look did not move on to the next panel'
+    fi
+    shot "reached-panel-$SHOWN"
+    # Wider than the screen shows at once, with a bubble at each end for the camera to go to
+    wait_for 300 'the wide panel' reading_reached $((CURRENT + 2))
+    for second in 1 2 3 4 5 6; do
+        sleep 1
+        shot "wide-panel-after-$second-s"
+    done
+    wait_for 300 'the next page' reading_reached $((CURRENT + 3))
+    shot next-page
+    [[ -n $SPOKEN ]] || warn 'No speech was heard with the anime look'
+
+    # The middle of the screen pauses and brings the controls back
+    tap_forward
+    wait_for 40 'the controls after a tap in the middle' see "$SEL_READING_ON"
+    wait_for 15 'a panel' panel_is_at_least 0
+    stopped_at=$SHOWN
+    snap paused
+    sleep 8 # longer than a panel without words stays
+    panel_is "$stopped_at" || fail "It was paused on panel $stopped_at but went on"
+    tap_label 20 'the menu' "$SEL_MORE"
+    wait_for 20 'the subtitles in the menu' see "$SEL_SUBTITLES"
+    snap menu
+    device input keyevent KEYCODE_BACK
+
+    tap_forward
+    wait_for 300 'it to play on after the pause' panel_is_at_least $((stopped_at + 1))
+    shot played-on
+
+    tap_forward
+    toggle 'the reading button' "$SEL_READING"
+    ! is_on || fail 'Reading stayed on'
+    snap stopped
+}
+
 # There and back within a page and across two pages
 turn_pages() {
     open_test_screen 1 "$@"
@@ -589,6 +637,8 @@ run_section closing closing
 # Last, because the screen remembers that reading was on if this fails half way
 run_section reading reading
 run_section better-voice better_voice
+# After the better voice, so that it is read with it
+run_section anime anime
 run_section main-screen main_screen
 
 cat "$OUT/summary.md"
