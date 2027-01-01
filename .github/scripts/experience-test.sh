@@ -146,8 +146,12 @@ warn() {
 
 fail() {
     log "FAILED: $* (panel on screen: $SHOWN)"
-    # What the test screen said last, which tells a step that didn't happen from a line that got lost
+    # What the test screen and the app said last, and how old the end of the log is: a log that lags behind looks
+    # like a step that didn't happen
     section_log | grep -a 'ExperienceTest: ' | tail -n 6 | sed 's/^/    /' | tee -a "$OUT/steps.txt"
+    section_log | grep -a " $(device pidof "$PACKAGE" | tr -d '\r\n') " | tail -n 20 | cut -c1-200 | sed 's/^/    /' |
+        tee -a "$OUT/steps.txt"
+    tail -n 2 "$LOGCAT" | cut -c1-120 | sed 's/^/    the log ends with: /' | tee -a "$OUT/steps.txt"
     echo "- **Failed** ($SECTION): $*" >> "$OUT/summary.md"
     snap failed
     exit 1
