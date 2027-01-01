@@ -94,6 +94,7 @@ class ExperienceAudio(context: Context) {
     private var ttsReady = false
     private var speechSession = 0
     private var chunks = emptyList<Chunk>()
+    private var speechStartCallback: ((Int) -> Unit)? = null
     private var speechCallback: ((Boolean) -> Unit)? = null
 
     private val scope = MainScope()
@@ -182,17 +183,22 @@ class ExperienceAudio(context: Context) {
      * Reads [texts] aloud in English, in order and with a short pause between them, replacing anything
      * currently being read.
      *
-     * [onComplete] receives true when everything has been read, or false if text-to-speech
-     * is unavailable or fails. It is not called if [stopSpeaking], [release] or another
-     * [speak] call interrupts.
+     * [onStart] receives the index of each of [texts] as its reading begins. [onComplete] receives true when
+     * everything has been read, or false if text-to-speech is unavailable or fails. Neither is called after
+     * [stopSpeaking], [release] or another [speak] call interrupts.
      */
-    fun speak(texts: List<String>, onComplete: (success: Boolean) -> Unit = {}) {
+    fun speak(
+        texts: List<String>,
+        onStart: (index: Int) -> Unit = {},
+        onComplete: (success: Boolean) -> Unit = {},
+    ) {
         if (released) return
         stopSpeaking()
         val session = speechSession
-        chunks = texts.flatMap { text ->
-            toChunks(text).mapIndexed { index, part -> Chunk(part, startsText = index == 0) }
+        chunks = texts.flatMapIndexed { textIndex, text ->
+            toChunks(text).mapIndexed { index, part -> Chunk(part, textIndex, startsText = index == 0) }
         }
+        speechStartCallback = onStart
         speechCallback = onComplete
         isSpeaking = true
         if (chunks.isEmpty()) {
@@ -219,6 +225,7 @@ class ExperienceAudio(context: Context) {
             try {
                 texts.forEachIndexed { index, text ->
                     if (index > 0) delay(PAUSE_MS)
+                    speechStartCallback?.invoke(index)
                     voice.say(text)
                 }
             } catch (e: CancellationException) {
@@ -239,6 +246,7 @@ class ExperienceAudio(context: Context) {
         neuralSpeech?.cancel()
         neuralSpeech = null
         chunks = emptyList()
+        speechStartCallback = null
         speechCallback = null
         isSpeaking = false
         if (ttsReady) tts?.stop()
@@ -568,7 +576,14 @@ class ExperienceAudio(context: Context) {
     }
 
     private val progressListener = object : UtteranceProgressListener() {
-        override fun onStart(utteranceId: String?) = Unit
+        override fun onStart(utteranceId: String?) {
+            mainHandler.post {
+                val id = utteranceId ?: return@post
+                if (id.substringBefore(':') != speechSession.toString()) return@post
+                val chunk = id.substringAfter(':').toIntOrNull()?.let(chunks::getOrNull) ?: return@post
+                if (chunk.startsText) speechStartCallback?.invoke(chunk.textIndex)
+            }
+        }
 
         override fun onDone(utteranceId: String?) {
             mainHandler.post {
@@ -612,6 +627,7 @@ class ExperienceAudio(context: Context) {
     private fun finishSpeech(session: Int, success: Boolean) {
         if (released || session != speechSession || !isSpeaking) return
         val callback = speechCallback
+        speechStartCallback = null
         speechCallback = null
         chunks = emptyList()
         isSpeaking = false
@@ -636,8 +652,12 @@ class ExperienceAudio(context: Context) {
         var prepared = false
     }
 
-    /** Text short enough for the speech engine. */
-    private class Chunk(val text: String, val startsText: Boolean)
+    /**
+     * Text short enough for the speech engine.
+     *
+     * @property textIndex which of the texts given to [speak] it is part of.
+     */
+    private class Chunk(val text: String, val textIndex: Int, val startsText: Boolean)
 
     private companion object {
         const val DUCK_FACTOR = 0.2f
