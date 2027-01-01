@@ -237,6 +237,7 @@ fun ExperienceScreen(
             null
         } else {
             val startsPage = lastShot?.content !== content
+            val isWholePage = ShotPlanner.isWholePage(panel, content.bitmap.width, content.bitmap.height)
             Shot(
                 content = content,
                 panel = panel,
@@ -246,8 +247,9 @@ fun ExperienceScreen(
                     rightToLeft = rightToLeft,
                     screenWidth = viewport.width.toFloat(),
                     screenHeight = viewport.height.toFloat(),
-                    fills = !ShotPlanner.isWholePage(panel, content.bitmap.width, content.bitmap.height),
+                    fills = !isWholePage,
                 ),
+                isWholePage = isWholePage,
                 mood = mood,
                 transition = ShotPlanner.transition(
                     mood = mood,

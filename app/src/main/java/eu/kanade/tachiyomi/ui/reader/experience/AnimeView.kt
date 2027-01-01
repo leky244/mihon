@@ -26,6 +26,7 @@ import kotlin.math.sin
  * A panel as the camera films it.
  *
  * @property views where the camera is when the panel comes on, on each of its bubbles in turn and when it is over.
+ * @property isWholePage whether it is a picture of its own, none of which may be cut off.
  * @property mood of the scene the panel is part of.
  * @property hasImpact whether the picture shakes as the panel comes on.
  */
@@ -33,6 +34,7 @@ class Shot(
     val content: PageContent,
     val panel: PageRect,
     val views: List<CameraView>,
+    val isWholePage: Boolean,
     val mood: Mood,
     val transition: Transition,
     val hasImpact: Boolean,
@@ -101,7 +103,9 @@ fun AnimeView(shot: Shot, stage: Int, stageMillis: Int, isPlaying: Boolean, modi
     }
 
     Canvas(modifier.fillMaxSize()) {
-        val zoom = 1f + PUSH_IN * pushIn.value + IMPACT_ZOOM * impact.value
+        // A picture of its own starts further away, so that closing in never cuts its edges off
+        val startZoom = if (shot.isWholePage) 1f - PUSH_IN else 1f
+        val zoom = startZoom + PUSH_IN * pushIn.value + IMPACT_ZOOM * impact.value
         val view = shot.viewAt(position.value).let { it.copy(scale = it.scale * zoom) }
 
         // A fade has two halves: the new shot comes up over the old one, then what still shows of the old one goes.
