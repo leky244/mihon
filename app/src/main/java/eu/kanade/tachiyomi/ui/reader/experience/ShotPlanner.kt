@@ -53,7 +53,7 @@ object ShotPlanner {
         screenHeight: Float,
         fills: Boolean,
     ): List<CameraView> {
-        val scale = scale(panel, screenWidth, screenHeight, fills)
+        val scale = scale(panel, bubbles, screenWidth, screenHeight, fills)
         fun view(focusX: Float, focusY: Float) = CameraView(
             centreX = centre(focusX, panel.left, panel.right, screenWidth / scale),
             centreY = centre(focusY, panel.top, panel.bottom, screenHeight / scale),
@@ -112,14 +112,28 @@ object ShotPlanner {
         else -> Pace(leadIn = 250, withoutWords = 2400, leadOut = 450)
     }
 
-    private fun scale(panel: PageRect, screenWidth: Float, screenHeight: Float, fills: Boolean): Float {
+    private fun scale(
+        panel: PageRect,
+        bubbles: List<PageRect>,
+        screenWidth: Float,
+        screenHeight: Float,
+        fills: Boolean,
+    ): Float {
         val width = panel.width.coerceAtLeast(1)
         val height = panel.height.coerceAtLeast(1)
         val fit = minOf(screenWidth / width, screenHeight / height)
         if (!fills) return fit
         val cover = maxOf(screenWidth / width, screenHeight / height)
+        // The lettering of a bubble has to be readable without the camera moving
+        val widestText = bubbles.maxOfOrNull { it.width }?.coerceAtLeast(1)
+        val tallestText = bubbles.maxOfOrNull { it.height }?.coerceAtLeast(1)
+        val readable = if (widestText == null || tallestText == null) {
+            Float.MAX_VALUE
+        } else {
+            minOf(screenWidth / widestText, screenHeight / tallestText) * TEXT_SHARE
+        }
         // Never smaller than what fits, even where that is past the sharpest already
-        return maxOf(fit, minOf(cover, fit * MAX_ENLARGEMENT, MAX_SCALE))
+        return maxOf(fit, minOf(cover, fit * MAX_ENLARGEMENT, MAX_SCALE, readable))
     }
 
     /** The middle of what is shown along one axis: [focus], moved so that nothing outside the panel shows. */
@@ -134,6 +148,9 @@ object ShotPlanner {
 
     /** Screen pixels a page pixel may take before the picture looks blurred. */
     private const val MAX_SCALE = 3f
+
+    /** How much of the screen the lettering of a bubble may take across or down. */
+    private const val TEXT_SHARE = 0.9f
 
     private const val WHOLE_PAGE_SHARE = 0.7f
 

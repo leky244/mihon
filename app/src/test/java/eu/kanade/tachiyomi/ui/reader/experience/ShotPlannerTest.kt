@@ -69,6 +69,24 @@ class ShotPlannerTest {
     }
 
     @Test
+    fun `a panel is enlarged no further than its widest bubble can be read`() {
+        // 1.8 times what fits would show 555.6 of its pixels across, less than the 700 of the lettering
+        val caption = PageRect(250, 250, 950, 300)
+
+        val shot = views(widePanel, caption)
+
+        // 0.9 of the screen for 700 pixels
+        assertView(600f, 400f, 900f / 700, shot[1])
+    }
+
+    @Test
+    fun `a bubble wider than the panel fits leaves the panel as it fits`() {
+        val shot = views(widePanel, PageRect(100, 250, 1100, 300))
+
+        shot.forEach { assertView(600f, 400f, 1f, it) }
+    }
+
+    @Test
     fun `a tall panel is crossed from top to bottom`() {
         val panel = PageRect(100, 100, 400, 2500)
 
