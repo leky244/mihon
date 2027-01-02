@@ -105,6 +105,12 @@ class DirectorClient(
         }
     }
 
+    /** Gives the character called [name] the [voice] the user chose for them. */
+    fun choose(name: String, voice: String) {
+        cast.choose(name, voice)
+        keptCast.set(Json.encodeToString(cast.members))
+    }
+
     override fun close() {
         scope.cancel()
     }

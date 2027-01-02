@@ -8,24 +8,43 @@ import org.junit.jupiter.api.Test
 
 class CastTest {
 
-    private fun man(name: String, age: Age = Age.ADULT, formerName: String? = null): Character {
-        return Character(name, Gender.MALE, age, "looks of $name", formerName)
+    private fun man(
+        name: String,
+        age: Age = Age.ADULT,
+        pitch: Pitch = Pitch.MEDIUM,
+        formerName: String? = null,
+    ): Character {
+        return Character(name, Gender.MALE, age, "looks of $name", formerName, pitch)
     }
 
-    private fun woman(name: String, age: Age = Age.ADULT) = Character(name, Gender.FEMALE, age, "looks of $name")
+    private fun woman(name: String, age: Age = Age.ADULT, pitch: Pitch = Pitch.MEDIUM): Character {
+        return Character(name, Gender.FEMALE, age, "looks of $name", pitch = pitch)
+    }
 
     @Test
-    fun `the first of a kind get the best voice of that kind`() {
+    fun `a character gets a voice as low or high as they would sound`() {
         val cast = Cast()
 
-        cast.meet(
-            listOf(man("Kaneki", Age.YOUNG), woman("Touka", Age.YOUNG), man("Yoshimura", Age.OLD), woman("Ryouko")),
-        )
+        cast.meet(listOf(man("Amon", pitch = Pitch.LOW), man("Yoshimura", Age.OLD), man("Nishio", pitch = Pitch.HIGH)))
+        cast.meet(listOf(woman("Rize", pitch = Pitch.LOW), woman("Ryouko"), woman("Itori", pitch = Pitch.HIGH)))
+
+        assertEquals("am_onyx", cast.voiceOf("Amon"))
+        assertEquals("am_michael", cast.voiceOf("Yoshimura"))
+        assertEquals("bm_george", cast.voiceOf("Nishio"))
+        assertEquals("af_alloy", cast.voiceOf("Rize"))
+        assertEquals("bf_emma", cast.voiceOf("Ryouko"))
+        assertEquals("af_bella", cast.voiceOf("Itori"))
+    }
+
+    @Test
+    fun `the young get the livelier voices and children the high ones`() {
+        val cast = Cast()
+
+        cast.meet(listOf(man("Kaneki", Age.YOUNG), woman("Touka", Age.YOUNG), woman("Hinami", Age.CHILD, Pitch.LOW)))
 
         assertEquals("am_puck", cast.voiceOf("Kaneki"))
-        assertEquals("af_bella", cast.voiceOf("Touka"))
-        assertEquals("am_michael", cast.voiceOf("Yoshimura"))
-        assertEquals("af_heart", cast.voiceOf("Ryouko"))
+        assertEquals("af_aoede", cast.voiceOf("Touka"))
+        assertEquals("af_heart", cast.voiceOf("Hinami"))
     }
 
     @Test
@@ -33,20 +52,21 @@ class CastTest {
         val cast = Cast()
         cast.meet(listOf(man("Kaneki", Age.YOUNG)))
 
-        val changed = cast.meet(listOf(man("Hide", Age.YOUNG), man("KANEKI", Age.ADULT)))
+        cast.meet(listOf(man("Hide", Age.YOUNG), man("KANEKI", Age.ADULT, Pitch.LOW)))
 
-        assertTrue(changed)
         assertEquals("am_puck", cast.voiceOf("kaneki"))
-        assertEquals("am_echo", cast.voiceOf("Hide"))
-        assertFalse(cast.meet(listOf(man("Hide"), man("Kaneki"))))
+        assertEquals("am_liam", cast.voiceOf("Hide"))
     }
 
     @Test
     fun `the narrator and strangers speak in the narrator's voice`() {
         val cast = Cast()
 
-        cast.meet(listOf(Character("Narrator", Gender.MALE, Age.ADULT, ""), Character(" ", Gender.MALE, Age.ADULT, "")))
+        val changed = cast.meet(
+            listOf(Character("Narrator", Gender.MALE, Age.ADULT, ""), Character(" ", Gender.MALE, Age.ADULT, "")),
+        )
 
+        assertFalse(changed)
         assertTrue(cast.members.isEmpty())
         assertEquals(Cast.NARRATOR, cast.voiceOf("Narrator"))
         assertEquals(Cast.NARRATOR, cast.voiceOf("Someone else"))
@@ -61,7 +81,7 @@ class CastTest {
 
         cast.meet(listOf(woman("Masked figure")))
 
-        assertEquals("af_heart", cast.voiceOf("Masked figure"))
+        assertEquals("bf_emma", cast.voiceOf("Masked figure"))
     }
 
     @Test
@@ -75,21 +95,46 @@ class CastTest {
         assertEquals(voice, cast.voiceOf("Nishio"))
         assertEquals(listOf("Nishio", "Waiter"), cast.members.map { it.name })
         // A page read before the name came up still says the description
-        assertFalse(cast.meet(listOf(man("Man with glasses"))))
+        cast.meet(listOf(man("Man with glasses")))
+        assertEquals(listOf("Nishio", "Waiter"), cast.members.map { it.name })
         assertEquals(voice, cast.voiceOf("Man with glasses"))
         assertEquals("Nishio", cast.known().first().name)
     }
 
     @Test
-    fun `voices are mixed once each has been given`() {
+    fun `the nearest voices go first and are mixed once each has been given`() {
         val cast = Cast()
 
         cast.meet((1..9).map { man("Man $it") })
 
         val voices = (1..9).map { cast.voiceOf("Man $it") }
-        assertEquals(listOf("am_michael", "bm_george", "am_onyx", "am_puck", "am_echo", "am_liam"), voices.take(6))
-        assertEquals(listOf("am_michael+bm_george", "am_michael+am_onyx", "am_michael+am_puck"), voices.drop(6))
-        assertEquals(9, voices.distinct().size)
+        val nearest = listOf("am_michael", "am_echo", "am_puck", "am_liam")
+        val others = listOf("am_onyx", "bm_lewis", "bm_george", "am_eric")
+        assertEquals(nearest + others + "am_michael+am_echo", voices)
+    }
+
+    @Test
+    fun `the user's choice of a voice stays`() {
+        val cast = Cast()
+        cast.meet(listOf(man("Kaneki", Age.YOUNG), man("Hide", Age.YOUNG)))
+
+        cast.choose("kaneki", "am_liam")
+        cast.choose("Nobody", "am_onyx")
+        cast.meet(listOf(man("Kaneki", Age.YOUNG)))
+
+        assertEquals("am_liam", cast.voiceOf("Kaneki"))
+        assertEquals("am_liam", cast.voiceOf("Hide"))
+        assertEquals(2, cast.members.size)
+    }
+
+    @Test
+    fun `those who speak on more pages have appeared more`() {
+        val cast = Cast()
+
+        cast.meet(listOf(man("Kaneki"), man("Hide")))
+        cast.meet(listOf(man("Kaneki")))
+
+        assertEquals(mapOf("Kaneki" to 2, "Hide" to 1), cast.members.associate { it.name to it.appearances })
     }
 
     @Test

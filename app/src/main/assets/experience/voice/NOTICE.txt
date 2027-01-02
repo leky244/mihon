@@ -9,8 +9,9 @@ am_fenrir.bin
   From https://huggingface.co/hexgrad/Kokoro-82M, as packaged in kokoro-js 1.2.1
   Copyright hexgrad, Apache License 2.0
 
-af_aoede.bin, af_bella.bin, af_heart.bin, af_kore.bin, af_sky.bin, am_echo.bin, am_liam.bin, am_michael.bin,
-am_onyx.bin, am_puck.bin, bf_emma.bin, bm_george.bin
+af_alloy.bin, af_aoede.bin, af_bella.bin, af_heart.bin, af_kore.bin, af_nova.bin, af_sarah.bin, af_sky.bin,
+am_echo.bin, am_eric.bin, am_liam.bin, am_michael.bin, am_onyx.bin, am_puck.bin, bf_alice.bin, bf_emma.bin,
+bm_george.bin, bm_lewis.bin
   From https://github.com/hexgrad/kokoro (kokoro.js/voices)
   Copyright hexgrad, Apache License 2.0
 

@@ -4,11 +4,15 @@ enum class Gender { MALE, FEMALE, UNKNOWN }
 
 enum class Age { CHILD, YOUNG, ADULT, OLD }
 
+/** How low or high a voice is among those of its gender. */
+enum class Pitch { LOW, MEDIUM, HIGH }
+
 /**
  * Someone who speaks in the story.
  *
  * @property looks what tells them apart, in a few words.
  * @property formerName the description they went by before their name came up.
+ * @property pitch how low or high they would sound.
  */
 data class Character(
     val name: String,
@@ -16,6 +20,7 @@ data class Character(
     val age: Age,
     val looks: String,
     val formerName: String? = null,
+    val pitch: Pitch = Pitch.MEDIUM,
 )
 
 /**
@@ -66,13 +71,14 @@ object Director {
         Reply with JSON only, in this shape:
         {"panels":[{"box_2d":[ymin,xmin,ymax,xmax]}],
         "lines":[{"box_2d":[ymin,xmin,ymax,xmax],"text":"...","speaker":"...","how":"normal|shout|whisper|thought"}],
-        "characters":[{"name":"...","was":"...","gender":"male|female|unknown","age":"child|young|adult|old","looks":"..."}]}
+        "characters":[{"name":"...","was":"...","gender":"male|female|unknown","age":"child|young|adult|old","voice":"low|medium|high","looks":"..."}]}
 
         panels: every panel of the page in the order it is read, each with the box around its whole frame. A picture that takes the whole page is one panel.
         lines: everything that is said, thought or narrated, in the order it is read: the text of each speech bubble, thought bubble and narration box exactly as printed, with the box around its lettering. Leave out sound effects, signs and page numbers.
         speaker: who says the line. Use the character's real name from the story when you know it, otherwise a short description such as "Waiter" or "Girl with glasses". Keep to one name for one person. Use "$NARRATOR" for narration boxes.
         how: the way the line is said, judged from its bubble and lettering: "shout" for a jagged bubble or large bold letters, "whisper" for a dashed bubble or small letters, "thought" for a thought bubble and for what someone only thinks, otherwise "normal".
         characters: everyone who speaks on this page, named as in speaker, with what they look like in a few words. Set "was" only when someone from the list of characters met so far now has a real name: the name they had in that list.
+        voice: whether the character would sound low, medium or high for their gender, judged from their build, age and manner: low for someone large, old or menacing, high for a child or for someone small and lively.
         Every box_2d is normalised to 0-1000.
     """.trimIndent()
 

@@ -19,7 +19,7 @@ class DirectorAnswerTest {
             {"text": "  ", "speaker": "Kaneki"}
           ],
           "characters": [
-            {"name": "Touka", "gender": "Female", "age": "young", "looks": "short dark hair"},
+            {"name": "Touka", "gender": "Female", "age": "young", "voice": "HIGH", "looks": "short dark hair"},
             {"name": "Nishio", "was": "Man with glasses", "gender": "male", "age": null, "looks": "glasses"},
             {"name": "Shadow", "gender": "none", "age": "ancient"}
           ],
@@ -83,7 +83,7 @@ class DirectorAnswerTest {
         val direction = DirectorAnswer.read(answer, width = 800, height = 1200)!!
 
         val expected = listOf(
-            Character("Touka", Gender.FEMALE, Age.YOUNG, "short dark hair"),
+            Character("Touka", Gender.FEMALE, Age.YOUNG, "short dark hair", pitch = Pitch.HIGH),
             Character("Nishio", Gender.MALE, Age.ADULT, "glasses", formerName = "Man with glasses"),
             Character("Shadow", Gender.UNKNOWN, Age.ADULT, ""),
         )

@@ -80,6 +80,8 @@ object DirectorAnswer {
                     age = Age.entries.firstOrNull { it.name.equals(person.age, ignoreCase = true) } ?: Age.ADULT,
                     looks = person.looks.trim(),
                     formerName = person.was?.trim()?.takeIf { it.isNotEmpty() },
+                    pitch = Pitch.entries.firstOrNull { it.name.equals(person.voice, ignoreCase = true) }
+                        ?: Pitch.MEDIUM,
                 )
             },
         )
@@ -122,6 +124,7 @@ object DirectorAnswer {
         val was: String? = null,
         val gender: String = "",
         val age: String = "",
+        val voice: String = "",
         val looks: String = "",
     )
 }
