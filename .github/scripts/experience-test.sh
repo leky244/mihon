@@ -23,6 +23,9 @@ SEL_MORE='^Víc$'
 SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
 SEL_SUBTITLES='^(Vypnout|Zapnout) titulky$'
 SEL_DIRECTOR_ON='^AI režisér: zapnutý$'
+SEL_DIRECTOR_OFF='^AI režisér: hlasy postav$'
+SEL_DIRECTOR_KEY='^Klíč Gemini API$'
+SEL_SAVE='^Uložit$'
 SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
 SEL_PANELS='^Hledání oken: [0-9]+ ms na stránku$'
 SEL_DETECTION='^Hledání bublin: [0-9]+ ms na stránku$'
@@ -597,7 +600,13 @@ director() {
     # shellcheck disable=SC2064 # the server of this run
     trap "kill $server" EXIT
     # The emulator reaches the machine it runs on at this address
-    open_test_screen 1 --es director_key "$DIRECTOR_KEY" --es director_url "http://10.0.2.2:$DIRECTOR_PORT/"
+    open_test_screen 1 --es director_url "http://10.0.2.2:$DIRECTOR_PORT/"
+    tap_label 20 'the menu' "$SEL_MORE"
+    tap_label 20 'the director in the menu' "$SEL_DIRECTOR_OFF"
+    tap_label 20 'the field for the key' "$SEL_DIRECTOR_KEY"
+    device input text "$DIRECTOR_KEY"
+    snap key
+    tap_label 20 'the button that keeps the key' "$SEL_SAVE"
     wait_for 60 'the director to read a page' log_has 'Director read a page'
     toggle 'the reading button' "$SEL_READING"
     is_on || fail 'Reading was on before it was turned on'
