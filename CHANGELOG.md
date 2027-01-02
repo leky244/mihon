@@ -23,6 +23,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
   - Show the rest of the page blurred and darkened around a panel that doesn't fill the screen in the anime look of "Prožít", instead of black
   - Say shouts louder and faster, whispers quietly and thoughts with an echo in "Prožít", when the AI director reads the pages
   - Cast the voices of characters in "Prožít" by how low or high each would sound, from more voices
+  - Listen to the voices and choose one for a character under "Hlasy postav" in the "Víc" menu of "Prožít"
 - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
   - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
   - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))

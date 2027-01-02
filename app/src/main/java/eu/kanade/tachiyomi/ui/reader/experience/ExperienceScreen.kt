@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -47,6 +48,8 @@ import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -137,6 +140,9 @@ private fun loadVocabulary(context: Context, store: PreferenceStore): Vocabulary
 /** How long a panel stays while it is read aloud without the anime look. */
 private val READING_PACE = Pace(leadIn = 500, withoutWords = 2000, leadOut = 500)
 
+/** What a voice says for the user to hear what it is like. */
+private const val VOICE_SAMPLE = "I didn't expect to see you here."
+
 /**
  * Full screen panel by panel reading of one chapter, with music, read aloud and word tips. While it reads aloud it
  * can play like anime: the panel fills the screen, the camera follows the bubble being read and the controls stay
@@ -195,6 +201,7 @@ fun ExperienceScreen(
     val voiceSpeed by neuralVoice.speed.collectAsState()
     var offersVoice by remember { mutableStateOf(false) }
     var showsDirector by remember { mutableStateOf(false) }
+    var showsCast by remember { mutableStateOf(false) }
     val director = remember(directorKey) {
         if (directorKey.isEmpty()) {
             null
@@ -443,8 +450,9 @@ fun ExperienceScreen(
         }
     }
 
-    val isReading = readAloud && inForeground && selectedWord == null && !offersVoice && !isPaused
-    // With reading on, the pages play by themselves; an open word dialog pauses them
+    val isInDialog = selectedWord != null || offersVoice || showsCast
+    val isReading = readAloud && inForeground && !isInDialog && !isPaused
+    // With reading on, the pages play by themselves; an open dialog pauses them
     LaunchedEffect(text, panelIndex, isReading, readyShot) {
         audio.stopSpeaking()
         spokenBubble = null
@@ -533,6 +541,7 @@ fun ExperienceScreen(
                 onToggleSubtitles = { subtitlesPreference.set(!subtitlesOn) },
                 directorOn = director != null,
                 onOpenDirector = { showsDirector = true },
+                onOpenCast = { showsCast = true },
                 voiceState = voiceState,
                 voiceSpeed = voiceSpeed,
                 detectionDuration = detectionDuration,
@@ -607,6 +616,18 @@ fun ExperienceScreen(
                     }
                 },
                 onDismiss = { showsDirector = false },
+            )
+        }
+
+        if (showsCast && director != null) {
+            CastDialog(
+                cast = director.cast,
+                onChoose = director::choose,
+                onListen = { voice -> audio.speak(listOf(SpokenLine(VOICE_SAMPLE, voice))) },
+                onDismiss = {
+                    audio.stopSpeaking()
+                    showsCast = false
+                },
             )
         }
 
@@ -716,6 +737,71 @@ private fun DirectorDialog(key: String, onSave: (key: String) -> Unit, onDismiss
     )
 }
 
+/** Who speaks in the story, those heard on most pages first, and the voices to choose from for one of them. */
+@Composable
+private fun CastDialog(
+    cast: Cast,
+    onChoose: (name: String, voice: String) -> Unit,
+    onListen: (voice: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    fun mostHeardFirst() = cast.members.sortedByDescending { it.appearances }
+    var members by remember { mutableStateOf(mostHeardFirst()) }
+    var chosen by remember { mutableStateOf<CastMember?>(null) }
+    val member = chosen
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (member == null) "Hlasy postav" else "${member.name} · ${member.voice}") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                if (member == null) {
+                    if (members.isEmpty()) Text("Zatím nikdo nepromluvil. Postavy se tu objeví, až je režisér pozná.")
+                    members.forEach { each ->
+                        TextButton(onClick = { chosen = each }) { Text("${each.name} · ${each.voice}") }
+                    }
+                } else {
+                    val narrator = Cast.NARRATOR to "${Cast.NARRATOR} · vypravěč"
+                    val voices = listOf(narrator) + Cast.VOICES.map { it.name to describeVoice(it) }
+                    voices.forEach { (voice, description) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { onListen(voice) },
+                                modifier = Modifier.semantics { contentDescription = "Přehrát $voice" },
+                            ) {
+                                Text("▶")
+                            }
+                            TextButton(
+                                onClick = {
+                                    onChoose(member.name, voice)
+                                    members = mostHeardFirst()
+                                    chosen = null
+                                },
+                            ) {
+                                Text(description)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Hotovo") } },
+        dismissButton = {
+            if (member != null) TextButton(onClick = { chosen = null }) { Text("Zpět") }
+        },
+    )
+}
+
+private fun describeVoice(voice: Voice): String {
+    val gender = if (voice.gender == Gender.MALE) "mužský" else "ženský"
+    val pitch = when (voice.pitch) {
+        Pitch.LOW -> "hluboký"
+        Pitch.MEDIUM -> "střední"
+        Pitch.HIGH -> "vysoký"
+    }
+    val manner = if (voice.isLively) "živý" else "klidný"
+    return "${voice.name} · $gender, $pitch, $manner"
+}
+
 /** Appears only when loading takes a while, so quick page changes don't flicker. */
 @Composable
 private fun LoadingIndicator() {
@@ -753,6 +839,7 @@ private fun ControlBar(
     onToggleSubtitles: () -> Unit,
     directorOn: Boolean,
     onOpenDirector: () -> Unit,
+    onOpenCast: () -> Unit,
     voiceState: NeuralVoice.State,
     voiceSpeed: Float?,
     detectionDuration: Long?,
@@ -795,6 +882,7 @@ private fun ControlBar(
                 MenuItem(if (animeOn) "Vypnout anime režim" else "Zapnout anime režim", onToggleAnime)
                 if (animeOn) MenuItem(if (subtitlesOn) "Vypnout titulky" else "Zapnout titulky", onToggleSubtitles)
                 MenuItem(if (directorOn) "AI režisér: zapnutý" else "AI režisér: hlasy postav", onOpenDirector)
+                if (directorOn) MenuItem("Hlasy postav", onOpenCast)
                 MenuItem("Hudba z mé složky", onPickMusicFolder)
                 if (hasOwnMusic) {
                     MenuItem("Další skladba", onNextTrack)
