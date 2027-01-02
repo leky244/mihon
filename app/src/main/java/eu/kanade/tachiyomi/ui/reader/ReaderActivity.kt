@@ -766,8 +766,11 @@ class ReaderActivity : BaseActivity() {
         )
 
         val experiencePages = state.currentChapter?.pages
-        if (showExperience && !experiencePages.isNullOrEmpty()) {
+        val experienceManga = state.manga
+        if (showExperience && experienceManga != null && !experiencePages.isNullOrEmpty()) {
             ExperienceScreen(
+                mangaId = experienceManga.id,
+                mangaTitle = experienceManga.title,
                 pages = experiencePages,
                 startIndex = state.currentPage - 1,
                 rightToLeft = readingMode == ReadingMode.RIGHT_TO_LEFT,

@@ -9,4 +9,9 @@ am_fenrir.bin
   From https://huggingface.co/hexgrad/Kokoro-82M, as packaged in kokoro-js 1.2.1
   Copyright hexgrad, Apache License 2.0
 
+af_aoede.bin, af_bella.bin, af_heart.bin, af_kore.bin, af_sky.bin, am_echo.bin, am_liam.bin, am_michael.bin,
+am_onyx.bin, am_puck.bin, bf_emma.bin, bm_george.bin
+  From https://github.com/hexgrad/kokoro (kokoro.js/voices)
+  Copyright hexgrad, Apache License 2.0
+
 The speech model, Kokoro-82M, is downloaded by the app and is under the Apache License 2.0 as well.

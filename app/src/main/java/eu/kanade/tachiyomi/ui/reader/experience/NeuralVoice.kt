@@ -67,14 +67,11 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
     private var madeMillis = 0L
     private var makingMillis = 0L
     private val phonemizer by lazy { Phonemizer(assets.open("experience/voice/pronunciation_en_us.tsv").readBytes()) }
-    private val styles by lazy {
-        val bytes = assets.open("experience/voice/am_fenrir.bin").readBytes()
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-    }
+    private val styles = HashMap<String, FloatArray>()
 
-    /** Speech by its text, the least recently used first. */
-    private val speech = LinkedHashMap<String, Deferred<ShortArray>>(16, 0.75f, true)
-    private var upcoming = emptyList<String>()
+    /** Speech by what is said and who says it, the least recently used first. */
+    private val speech = LinkedHashMap<SpokenLine, Deferred<ShortArray>>(16, 0.75f, true)
+    private var upcoming = emptyList<SpokenLine>()
     private var isPreparing = false
 
     private val mutableState = MutableStateFlow(if (model.exists()) State.Ready else State.Missing)
@@ -105,17 +102,17 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         }
     }
 
-    /** Makes the speech for [texts] ahead of time, in this order, instead of what was asked for before. */
-    fun prepare(texts: List<String>) {
-        upcoming = texts.take(MAX_AHEAD)
+    /** Makes the speech for [lines] ahead of time, in this order, instead of what was asked for before. */
+    fun prepare(lines: List<SpokenLine>) {
+        upcoming = lines.take(MAX_AHEAD)
         if (isPreparing || state.value != State.Ready) return
         isPreparing = true
         scope.launch {
             try {
                 // One at a time, so that something to be said now doesn't have to wait for all of it
                 while (true) {
-                    val text = upcoming.firstOrNull { it !in speech } ?: break
-                    speechFor(text).await()
+                    val line = upcoming.firstOrNull { it !in speech } ?: break
+                    speechFor(line).await()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -127,9 +124,9 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         }
     }
 
-    /** Says [text] and returns when it is over. Cancelling stops it at once. */
-    suspend fun say(text: String) {
-        val samples = speechFor(text).await()
+    /** Says [line] and returns when it is over. Cancelling stops it at once. */
+    suspend fun say(line: SpokenLine) {
+        val samples = speechFor(line).await()
         if (samples.isNotEmpty()) play(samples)
     }
 
@@ -140,18 +137,19 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         worker.close()
     }
 
-    private fun speechFor(text: String): Deferred<ShortArray> {
-        speech[text]?.takeUnless { it.isCancelled }?.let { return it }
+    private fun speechFor(line: SpokenLine): Deferred<ShortArray> {
+        speech[line]?.takeUnless { it.isCancelled }?.let { return it }
         while (speech.size >= MAX_KEPT) speech.remove(speech.keys.first())
-        return scope.async(worker) { synthesize(text) }.also { speech[text] = it }
+        return scope.async(worker) { synthesize(line) }.also { speech[line] = it }
     }
 
-    private fun synthesize(text: String): ShortArray {
-        val phonemes = split(phonemizer.phonemize(text))
+    private fun synthesize(line: SpokenLine): ShortArray {
+        val phonemes = split(phonemizer.phonemize(line.text))
         val openedSession = session ?: openSession().also { session = it }
         // Loading happens only once, so it doesn't count towards the speed
         val startedAt = SystemClock.elapsedRealtime()
-        val parts = phonemes.map { run(it, openedSession) }
+        val voiceStyles = stylesOf(line.voice)
+        val parts = phonemes.map { run(it, voiceStyles, openedSession) }
         val samples = ShortArray(parts.sumOf { it.size })
         var position = 0
         for (part in parts) {
@@ -160,7 +158,7 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         }
         val length = samples.size * 1000L / SAMPLE_RATE
         val duration = SystemClock.elapsedRealtime() - startedAt
-        logcat(LogPriority.INFO) { "Neural voice made $length ms in $duration ms" }
+        logcat(LogPriority.INFO) { "Neural voice made $length ms in $duration ms as ${line.voice}" }
         if (length > 0) {
             madeMillis += length
             makingMillis += duration.coerceAtLeast(1)
@@ -184,14 +182,23 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         return parts.map { it.trim() }.filter { part -> part.any { it.isLetter() } }
     }
 
-    private fun run(phonemes: String, openedSession: OrtSession): ShortArray {
+    /** The styles of a voice in the app, or of several mixed in equal parts. */
+    private fun stylesOf(voice: String): FloatArray = styles.getOrPut(voice) {
+        val mixed = voice.split(Cast.MIXED_WITH).map { name ->
+            val bytes = assets.open("experience/voice/$name.bin").readBytes()
+            val values = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            FloatArray(values.remaining()).also { values.get(it) }
+        }
+        FloatArray(mixed.first().size) { index -> mixed.sumOf { it[index].toDouble() }.toFloat() / mixed.size }
+    }
+
+    private fun run(phonemes: String, voiceStyles: FloatArray, openedSession: OrtSession): ShortArray {
         val tokens = phonemes.mapNotNull { TOKENS[it] }
         val input = LongArray(tokens.size + 2)
         tokens.forEachIndexed { index, token -> input[index + 1] = token.toLong() }
         // The voice comes in one style for each length
-        val style = FloatArray(STYLE_SIZE)
-        styles.position(min(tokens.size, styles.capacity() / STYLE_SIZE - 1) * STYLE_SIZE)
-        styles.get(style)
+        val styleStart = min(tokens.size, voiceStyles.size / STYLE_SIZE - 1) * STYLE_SIZE
+        val style = voiceStyles.copyOfRange(styleStart, styleStart + STYLE_SIZE)
 
         fun tensor(values: FloatArray, vararg shape: Long) =
             OnnxTensor.createTensor(environment, FloatBuffer.wrap(values), shape)

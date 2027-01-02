@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import mihon.app.di.appGraph
 import tachiyomi.core.common.preference.AndroidPreferenceStore
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.domain.chapter.model.Chapter
 
 /**
@@ -30,8 +31,9 @@ import tachiyomi.domain.chapter.model.Chapter
  *
  * Driven by .github/scripts/experience-test.sh, which relies on what is logged here:
  * `adb shell am start -n app.mihon.dev/eu.kanade.tachiyomi.ui.reader.experience.ExperienceTestActivity`,
- * with `--ez left_to_right true` for the other reading direction, `--ei page 3` to start on the third page and
- * `--ez anime true` to read aloud with the anime look.
+ * with `--ez left_to_right true` for the other reading direction, `--ei page 3` to start on the third page,
+ * `--ez anime true` to read aloud with the anime look, and `--es director_key` with `--es director_url` to ask who
+ * speaks at that address instead of Gemini's.
  */
 class ExperienceTestActivity : BaseActivity() {
 
@@ -45,6 +47,12 @@ class ExperienceTestActivity : BaseActivity() {
         val preferences = AndroidPreferenceStore(applicationContext)
         // Only where the script asks for it, so that the rest of it sees the panels the way it expects them
         preferences.getBoolean("experience_anime", true).set(intent.getBooleanExtra("anime", false))
+        preferences.getString(Preference.privateKey("experience_director_key"), "")
+            .set(intent.getStringExtra("director_key").orEmpty())
+        preferences.getString("experience_director_url", DirectorClient.URL)
+            .set(intent.getStringExtra("director_url") ?: DirectorClient.URL)
+        // Every run meets the characters anew
+        preferences.getString("experience_cast_$MANGA_ID", "").delete()
 
         setComposeContent {
             val pages by produceState<List<ReaderPage>?>(null) {
@@ -55,6 +63,8 @@ class ExperienceTestActivity : BaseActivity() {
             pages?.let { readerPages ->
                 if (isOpen) {
                     ExperienceScreen(
+                        mangaId = MANGA_ID,
+                        mangaTitle = "Test manga",
                         pages = readerPages,
                         startIndex = startIndex,
                         rightToLeft = rightToLeft,
@@ -89,5 +99,9 @@ class ExperienceTestActivity : BaseActivity() {
 
     private fun log(message: String) {
         Log.i("ExperienceTest", message)
+    }
+
+    private companion object {
+        const val MANGA_ID = 0L
     }
 }

@@ -19,6 +19,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
   - Find speech bubbles with a small model on the phone in "Prožít" and read unclear ones again
   - Show in the "Víc" menu of "Prožít" how fast the phone makes the more natural voice and finds bubbles
   - Play "Prožít" like anime while it reads aloud: the panel fills the screen, the picture follows the bubble being read, panels cut and fade with the mood of the scene, fights shake, and what is said is shown as subtitles. A tap in the middle pauses and brings the controls back, and the "Víc" menu turns it off
+  - Give each character a voice of their own in "Prožít" and find panels and their order more reliably, once a key for Google's Gemini is entered under "AI režisér" in the "Víc" menu. Pages are then sent to Google to be read
 - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
   - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
   - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))

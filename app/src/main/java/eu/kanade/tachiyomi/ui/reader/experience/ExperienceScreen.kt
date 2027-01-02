@@ -24,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,6 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.preference.PreferenceStore
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.presentation.core.util.collectAsState
@@ -75,7 +77,7 @@ import java.util.Locale
 
 private class LoadedPage(val page: ReaderPage, val attempt: Int, val result: Result<PageContent>)
 
-private class PageBubbles(val pageIndex: Int, val bubbles: List<String>)
+private class PageBubbles(val pageIndex: Int, val bubbles: List<SpeechBubble>)
 
 private class PageText(val content: PageContent, val bubblesByPanel: List<List<SpeechBubble>>) {
     val texts: List<String> get() = bubblesByPanel.flatten().map { it.text }
@@ -86,10 +88,11 @@ private suspend fun loadPage(
     attempt: Int,
     rightToLeft: Boolean,
     panelFinder: PanelFinder,
+    director: DirectorClient?,
     ahead: Boolean,
 ): LoadedPage {
     val result = try {
-        Result.success(loadPageContent(page, rightToLeft, panelFinder, ahead))
+        Result.success(loadPageContent(page, rightToLeft, panelFinder, director, ahead))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -112,7 +115,17 @@ private suspend fun BubbleTextReader.readBubbles(
         logcat(LogPriority.ERROR, e)
         content.panels.map { emptyList() }
     }
-    return PageText(content, bubblesByPanel)
+    val lines = content.direction?.lines
+    return PageText(content, if (lines == null) bubblesByPanel else Director.attribute(bubblesByPanel, lines))
+}
+
+private fun describeDirectorFailure(failure: Int): String = when (failure) {
+    DirectorClient.NO_CONNECTION -> "AI režisér: bez připojení. Čtu zatím jedním hlasem."
+    DirectorClient.NO_ANSWER -> "AI režisér stránce nerozuměl. Čtu ji jedním hlasem."
+    400, 401, 403 -> "AI režisér: Gemini požadavek odmítlo ($failure). Zkontroluj klíč v nabídce Víc."
+    404 -> "AI režisér: tenhle model Gemini už není dostupný. Je potřeba nová verze aplikace."
+    429 -> "AI režisér: limit klíče je vyčerpaný. Čtu zatím jedním hlasem."
+    else -> "AI režisér teď neodpovídá (chyba $failure). Čtu zatím jedním hlasem."
 }
 
 private fun loadVocabulary(context: Context, store: PreferenceStore): Vocabulary {
@@ -134,6 +147,8 @@ private val READING_PACE = Pace(leadIn = 500, withoutWords = 2000, leadOut = 500
  */
 @Composable
 fun ExperienceScreen(
+    mangaId: Long,
+    mangaTitle: String,
     pages: List<ReaderPage>,
     startIndex: Int,
     rightToLeft: Boolean,
@@ -152,12 +167,16 @@ fun ExperienceScreen(
     val animePreference = remember { preferences.getBoolean("experience_anime", true) }
     val subtitlesPreference = remember { preferences.getBoolean("experience_subtitles", true) }
     val animeHintPreference = remember { preferences.getBoolean("experience_anime_hint_shown", false) }
+    val directorKeyPreference = remember {
+        preferences.getString(Preference.privateKey("experience_director_key"), "")
+    }
     val folder by folderPreference.collectAsState()
     val musicOn by musicPreference.collectAsState()
     val readAloud by readAloudPreference.collectAsState()
     val usesNeuralVoice by neuralVoicePreference.collectAsState()
     val animeOn by animePreference.collectAsState()
     val subtitlesOn by subtitlesPreference.collectAsState()
+    val directorKey by directorKeyPreference.collectAsState()
     // Reading aloud is what moves the picture along
     val isAnime = animeOn && readAloud
 
@@ -175,6 +194,25 @@ fun ExperienceScreen(
     val voiceState by neuralVoice.state.collectAsState()
     val voiceSpeed by neuralVoice.speed.collectAsState()
     var offersVoice by remember { mutableStateOf(false) }
+    var showsDirector by remember { mutableStateOf(false) }
+    val director = remember(directorKey) {
+        if (directorKey.isEmpty()) {
+            null
+        } else {
+            DirectorClient(
+                context = context.applicationContext,
+                client = networkHelper.client,
+                key = directorKey,
+                title = mangaTitle,
+                keptCast = preferences.getString("experience_cast_$mangaId", ""),
+                url = preferences.getString("experience_director_url", DirectorClient.URL).get(),
+            )
+        }
+    }
+
+    fun lineOf(bubble: SpeechBubble): SpokenLine {
+        return SpokenLine(bubble.text, director?.cast?.voiceOf(bubble.speaker) ?: Cast.NARRATOR)
+    }
 
     // The chapter it was opened on starts where the reader was, later ones at the beginning
     val openedPages = remember { pages }
@@ -201,7 +239,7 @@ fun ExperienceScreen(
     val loaded by produceState<LoadedPage?>(null, pages, pageIndex, attempt) {
         val target = pageIndex
         val result = preparedPages.remove(target)?.takeIf { it.result.isSuccess }
-            ?: loadPage(pages[target], attempt, rightToLeft, panelFinder, ahead = false)
+            ?: loadPage(pages[target], attempt, rightToLeft, panelFinder, director, ahead = false)
         panelIndex = if (openAtEnd) (result.result.getOrNull()?.panels?.lastIndex ?: 0) else 0
         value = LoadedPage(result.page, attempt, result.result)
     }
@@ -280,14 +318,14 @@ fun ExperienceScreen(
         audio.setMood(mood)
         val nextIndex = pageIndex + 1
         if (nextIndex > pages.lastIndex) return@LaunchedEffect
-        val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft, panelFinder, ahead = true)
+        val nextPage = loadPage(pages[nextIndex], attempt, rightToLeft, panelFinder, director, ahead = true)
         preparedPages.clear()
         preparedTexts.clear()
         preparedPages[nextIndex] = nextPage
         val nextContent = nextPage.result.getOrNull() ?: return@LaunchedEffect
         val nextText = textReader.readBubbles(nextContent, rightToLeft, ahead = true)
         preparedTexts[nextContent] = nextText
-        preparedBubbles = PageBubbles(nextIndex, nextText.texts)
+        preparedBubbles = PageBubbles(nextIndex, nextText.bubblesByPanel.flatten())
     }
 
     fun next() {
@@ -358,6 +396,14 @@ fun ExperienceScreen(
             neuralVoice.close()
         }
     }
+    DisposableEffect(director) {
+        onDispose { director?.close() }
+    }
+    LaunchedEffect(director) {
+        director?.failure?.collect { failure ->
+            if (failure != null) context.toast(describeDirectorFailure(failure))
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { inForeground = true }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { inForeground = false }
 
@@ -374,9 +420,9 @@ fun ExperienceScreen(
     LaunchedEffect(usesNeuralVoice) { audio.neuralVoice = neuralVoice.takeIf { usesNeuralVoice } }
     LaunchedEffect(text, panelIndex, readAloud, usesNeuralVoice, voiceState, preparedBubbles) {
         if (!readAloud || !usesNeuralVoice || voiceState != NeuralVoice.State.Ready) return@LaunchedEffect
-        val onThisPage = text?.bubblesByPanel?.drop(panelIndex)?.flatten().orEmpty().map { it.text }
+        val onThisPage = text?.bubblesByPanel?.drop(panelIndex)?.flatten().orEmpty()
         val onNextPage = preparedBubbles?.takeIf { it.pageIndex == pageIndex + 1 }?.bubbles.orEmpty()
-        neuralVoice.prepare(onThisPage + onNextPage)
+        neuralVoice.prepare((onThisPage + onNextPage).map(::lineOf))
     }
     val isDownloadingVoice = voiceState is NeuralVoice.State.Downloading
     var wasDownloadingVoice by remember { mutableStateOf(false) }
@@ -432,7 +478,7 @@ fun ExperienceScreen(
         } else {
             val finished = CompletableDeferred<Boolean>()
             audio.speak(
-                texts = bubbles.map { it.text },
+                lines = bubbles.map(::lineOf),
                 onStart = { index ->
                     spokenBubble = index
                     moveCamera(index + 1)
@@ -485,6 +531,8 @@ fun ExperienceScreen(
                 onToggleAnime = { animePreference.set(!animeOn) },
                 subtitlesOn = subtitlesOn,
                 onToggleSubtitles = { subtitlesPreference.set(!subtitlesOn) },
+                directorOn = director != null,
+                onOpenDirector = { showsDirector = true },
                 voiceState = voiceState,
                 voiceSpeed = voiceSpeed,
                 detectionDuration = detectionDuration,
@@ -543,6 +591,23 @@ fun ExperienceScreen(
                     }
                 }
             }
+        }
+
+        if (showsDirector) {
+            DirectorDialog(
+                key = directorKey,
+                onSave = { key ->
+                    showsDirector = false
+                    if (key != directorKey) {
+                        directorKeyPreference.set(key)
+                        // What was loaded under the old key is loaded again under the new one
+                        preparedPages.clear()
+                        preparedTexts.clear()
+                        attempt++
+                    }
+                },
+                onDismiss = { showsDirector = false },
+            )
         }
 
         if (offersVoice) {
@@ -623,6 +688,34 @@ private fun VoiceOffer(onAnswer: (accepted: Boolean) -> Unit) {
     )
 }
 
+@Composable
+private fun DirectorDialog(key: String, onSave: (key: String) -> Unit, onDismiss: () -> Unit) {
+    var entered by remember { mutableStateOf(key) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("AI režisér") },
+        text = {
+            Column {
+                Text(
+                    "Gemini od Googlu si při čtení nahlas přečte každou stránku: pozná okna, jejich pořadí a kdo co " +
+                        "říká, takže každá postava mluví svým hlasem. Stránky se kvůli tomu posílají Googlu a je " +
+                        "potřeba internet. Klíč si vytvoříš zdarma na aistudio.google.com/apikey. Bez klíče je " +
+                        "režisér vypnutý.",
+                )
+                OutlinedTextField(
+                    value = entered,
+                    onValueChange = { entered = it.trim() },
+                    label = { Text("Klíč Gemini API") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(entered) }) { Text("Uložit") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Zrušit") } },
+    )
+}
+
 /** Appears only when loading takes a while, so quick page changes don't flicker. */
 @Composable
 private fun LoadingIndicator() {
@@ -658,6 +751,8 @@ private fun ControlBar(
     onToggleAnime: () -> Unit,
     subtitlesOn: Boolean,
     onToggleSubtitles: () -> Unit,
+    directorOn: Boolean,
+    onOpenDirector: () -> Unit,
     voiceState: NeuralVoice.State,
     voiceSpeed: Float?,
     detectionDuration: Long?,
@@ -699,6 +794,7 @@ private fun ControlBar(
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 MenuItem(if (animeOn) "Vypnout anime režim" else "Zapnout anime režim", onToggleAnime)
                 if (animeOn) MenuItem(if (subtitlesOn) "Vypnout titulky" else "Zapnout titulky", onToggleSubtitles)
+                MenuItem(if (directorOn) "AI režisér: zapnutý" else "AI režisér: hlasy postav", onOpenDirector)
                 MenuItem("Hudba z mé složky", onPickMusicFolder)
                 if (hasOwnMusic) {
                     MenuItem("Další skladba", onNextTrack)

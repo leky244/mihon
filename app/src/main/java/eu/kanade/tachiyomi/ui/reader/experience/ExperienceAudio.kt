@@ -188,15 +188,15 @@ class ExperienceAudio(context: Context) {
      * [stopSpeaking], [release] or another [speak] call interrupts.
      */
     fun speak(
-        texts: List<String>,
+        lines: List<SpokenLine>,
         onStart: (index: Int) -> Unit = {},
         onComplete: (success: Boolean) -> Unit = {},
     ) {
         if (released) return
         stopSpeaking()
         val session = speechSession
-        chunks = texts.flatMapIndexed { textIndex, text ->
-            toChunks(text).mapIndexed { index, part -> Chunk(part, textIndex, startsText = index == 0) }
+        chunks = lines.flatMapIndexed { textIndex, line ->
+            toChunks(line.text).mapIndexed { index, part -> Chunk(part, textIndex, startsText = index == 0) }
         }
         speechStartCallback = onStart
         speechCallback = onComplete
@@ -209,7 +209,7 @@ class ExperienceAudio(context: Context) {
         ducked = true
         startFades()
         val voice = neuralVoice?.takeIf { it.state.value == NeuralVoice.State.Ready }
-        if (voice == null) speakWithPhoneVoice() else speakWith(voice, texts, session)
+        if (voice == null) speakWithPhoneVoice() else speakWith(voice, lines, session)
     }
 
     private fun speakWithPhoneVoice() {
@@ -220,13 +220,13 @@ class ExperienceAudio(context: Context) {
         }
     }
 
-    private fun speakWith(voice: NeuralVoice, texts: List<String>, session: Int) {
+    private fun speakWith(voice: NeuralVoice, lines: List<SpokenLine>, session: Int) {
         neuralSpeech = scope.launch {
             try {
-                texts.forEachIndexed { index, text ->
+                lines.forEachIndexed { index, line ->
                     if (index > 0) delay(PAUSE_MS)
                     speechStartCallback?.invoke(index)
-                    voice.say(text)
+                    voice.say(line)
                 }
             } catch (e: CancellationException) {
                 throw e

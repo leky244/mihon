@@ -5,12 +5,17 @@ import android.graphics.BitmapFactory
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import eu.kanade.tachiyomi.util.ImageDecoder
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import java.io.InputStream
 import kotlin.math.abs
 import kotlin.time.Duration
@@ -20,26 +25,63 @@ import kotlin.time.Duration.Companion.seconds
  * A decoded page ready to be shown panel by panel.
  *
  * @property darkness share of dark pixels, from 0 to 1.
+ * @property direction what the director made of the page, or null without one.
  */
-class PageContent(val bitmap: Bitmap, val panels: List<PageRect>, val darkness: Float)
+class PageContent(
+    val bitmap: Bitmap,
+    val panels: List<PageRect>,
+    val darkness: Float,
+    val direction: PageDirection?,
+)
 
-/** Downloads [page] if needed, decodes it and finds its panels. Pages loaded [ahead] can take longer. */
+/**
+ * Downloads [page] if needed, decodes it and finds its panels. Pages loaded [ahead] can take longer.
+ *
+ * @param director reads the page as well if there is one, which is waited for a while.
+ */
 suspend fun loadPageContent(
     page: ReaderPage,
     rightToLeft: Boolean,
     panelFinder: PanelFinder,
+    director: DirectorClient?,
     ahead: Boolean,
 ): PageContent {
     awaitImage(page)
     return withContext(Dispatchers.Default) {
         val bitmap = decode(checkNotNull(page.stream) { "Page has no image" })
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        PageContent(
-            bitmap = bitmap,
-            panels = findPanels(bitmap, pixels, rightToLeft, panelFinder, if (ahead) 10.seconds else 1.5.seconds),
-            darkness = darkness(pixels),
-        )
+        val width = bitmap.width
+        val height = bitmap.height
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+        // Started first, as it takes the longest
+        val directing = director?.takeUnless { PanelDetector.isStrip(width, height) }?.start(bitmap, rightToLeft)
+        val found = findPanels(bitmap, pixels, rightToLeft, panelFinder, if (ahead) 10.seconds else 1.5.seconds)
+        val direction = directing?.let { awaitDirection(it, if (ahead) 60.seconds else 12.seconds) }
+        val directed = direction?.panels.orEmpty()
+        val panels = if (directed.isEmpty()) {
+            found
+        } else {
+            // The director knows which panels there are, the device where exactly their borders run
+            val seen = DetectedPanels(panels = directed, texts = emptyList())
+            val combined = PanelBoxes.combine(seen, found, width, height) { hasContent(pixels, width, it) }
+            Director.order(PanelDetector.sort(combined, width, height, rightToLeft), directed)
+        }
+        PageContent(bitmap = bitmap, panels = panels, darkness = darkness(pixels), direction = direction)
+    }
+}
+
+/** What the director made of the page, or null if that takes longer than [maxWait] or fails. */
+private suspend fun awaitDirection(directing: Deferred<PageDirection?>, maxWait: Duration): PageDirection? {
+    return withTimeoutOrNull(maxWait) {
+        try {
+            directing.await()
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            // A page is shown whatever happens to the director
+            directing.logcat(LogPriority.ERROR, e) { "Director failed" }
+            null
+        }
     }
 }
 
