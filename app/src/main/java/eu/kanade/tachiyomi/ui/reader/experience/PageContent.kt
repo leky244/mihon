@@ -25,10 +25,12 @@ import kotlin.time.Duration.Companion.seconds
  * A decoded page ready to be shown panel by panel.
  *
  * @property darkness share of dark pixels, from 0 to 1.
+ * @property backdrop a small, soft and dark copy of the page to show around a panel.
  * @property direction what the director made of the page, or null without one.
  */
 class PageContent(
     val bitmap: Bitmap,
+    val backdrop: Bitmap,
     val panels: List<PageRect>,
     val darkness: Float,
     val direction: PageDirection?,
@@ -67,7 +69,14 @@ suspend fun loadPageContent(
             val combined = PanelBoxes.combine(seen, found, width, height) { hasContent(pixels, width, it) }
             Director.order(PanelDetector.sort(combined, width, height, rightToLeft), directed)
         }
-        PageContent(bitmap = bitmap, panels = panels, darkness = darkness(pixels), direction = direction)
+        val soft = Backdrop.of(pixels, width, height)
+        PageContent(
+            bitmap = bitmap,
+            backdrop = Bitmap.createBitmap(soft.pixels, soft.width, soft.height, Bitmap.Config.ARGB_8888),
+            panels = panels,
+            darkness = darkness(pixels),
+            direction = direction,
+        )
     }
 }
 

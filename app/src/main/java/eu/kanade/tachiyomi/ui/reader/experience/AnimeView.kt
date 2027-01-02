@@ -15,11 +15,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -52,6 +55,8 @@ class Shot(
     } else {
         content.bitmap.asImageBitmap()
     }
+
+    val backdrop: ImageBitmap = content.backdrop.asImageBitmap()
 
     /** Where on the page the top left corner of [image] is. */
     val imageLeft = if (isCropped) panel.left else 0
@@ -142,20 +147,33 @@ fun AnimeView(shot: Shot, stage: Int, stageMillis: Int, isPlaying: Boolean, modi
     }
 }
 
-/** Draws the panel of [shot] as [view] sees it, moved by [offset], and nothing of the panels around it. */
+/** Draws the panel of [shot] as [view] sees it, moved by [offset], with the rest of its page soft and dark around it. */
 private fun DrawScope.drawShot(shot: Shot, view: CameraView, alpha: Float, offset: Offset) {
     val pageLeft = size.width / 2 - view.centreX * view.scale + offset.x
     val pageTop = size.height / 2 - view.centreY * view.scale + offset.y
+    val page = shot.content.bitmap
+    withTransform({
+        translate(pageLeft, pageTop)
+        val across = view.scale * page.width / shot.backdrop.width
+        val down = view.scale * page.height / shot.backdrop.height
+        scale(across, down, pivot = Offset.Zero)
+    }) {
+        drawImage(shot.backdrop, alpha = alpha, filterQuality = FilterQuality.Medium)
+    }
+
     val left = pageLeft + shot.panel.left * view.scale
     val top = pageTop + shot.panel.top * view.scale
     val right = pageLeft + shot.panel.right * view.scale
     val bottom = pageTop + shot.panel.bottom * view.scale
+    // In a layer of its own, so that its edges can be taken away without what is behind them
+    val canvas = drawContext.canvas
+    canvas.saveLayer(Rect(left, top, right, bottom), Paint().apply { this.alpha = alpha })
     clipRect(left, top, right, bottom) {
         withTransform({
             translate(pageLeft + shot.imageLeft * view.scale, pageTop + shot.imageTop * view.scale)
             scale(view.scale, view.scale, pivot = Offset.Zero)
         }) {
-            drawImage(shot.image, alpha = alpha, filterQuality = FilterQuality.Medium)
+            drawImage(shot.image, filterQuality = FilterQuality.Medium)
         }
     }
 
@@ -167,10 +185,11 @@ private fun DrawScope.drawShot(shot: Shot, view: CameraView, alpha: Float, offse
     val fromRight = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), right - fade, right)
     val fromTop = Brush.verticalGradient(listOf(Color.Black, Color.Transparent), top, top + fade)
     val fromBottom = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), bottom - fade, bottom)
-    drawRect(fromLeft, Offset(left, top), across, alpha)
-    drawRect(fromRight, Offset(right - fade, top), across, alpha)
-    drawRect(fromTop, Offset(left, top), down, alpha)
-    drawRect(fromBottom, Offset(left, bottom - fade), down, alpha)
+    drawRect(fromLeft, Offset(left, top), across, blendMode = BlendMode.DstOut)
+    drawRect(fromRight, Offset(right - fade, top), across, blendMode = BlendMode.DstOut)
+    drawRect(fromTop, Offset(left, top), down, blendMode = BlendMode.DstOut)
+    drawRect(fromBottom, Offset(left, bottom - fade), down, blendMode = BlendMode.DstOut)
+    canvas.restore()
 }
 
 /** The stiffness of a spring that has all but arrived after [millis]. */
