@@ -22,6 +22,7 @@ SEL_READING_ON='^Čtení: ano$'
 SEL_MORE='^Víc$'
 SEL_VOICE_DOWNLOAD='^Stáhnout lepší hlas \('
 SEL_SUBTITLES='^(Vypnout|Zapnout) titulky$'
+SEL_DIRECTOR_ON='^AI režisér: zapnutý$'
 SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
 SEL_PANELS='^Hledání oken: [0-9]+ ms na stránku$'
 SEL_DETECTION='^Hledání bublin: [0-9]+ ms na stránku$'
@@ -526,6 +527,97 @@ anime() {
     snap menu
 }
 
+# Stands in for Gemini: notes whether it is asked the way Gemini expects and says who speaks on the first two test pages
+DIRECTOR_PORT=8765
+DIRECTOR_KEY='test-key'
+DIRECTOR_SERVER=$(
+    cat <<'PYTHON'
+import base64, json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+ANSWER = {
+    "panels": [],
+    "lines": [
+        {"text": "HE IS NOT A BENEVOLENT KING!", "speaker": "Guard"},
+        {"text": "THEN WE MUST LEAVE BEFORE MORNING.", "speaker": "Anna"},
+        {"text": "DO YOU HEAR THAT? SOMEONE IS COMING.", "speaker": "Anna"},
+        {"text": "QUIET! PUT OUT THE LIGHT.", "speaker": "Guard"},
+        {"text": "WE RAN ALL NIGHT AND NOBODY FOLLOWED US.", "speaker": "Narrator"},
+        {"text": "ARE YOU HURT?", "speaker": "Guard"},
+        {"text": "ONLY A LITTLE.", "speaker": "Anna"},
+        {"text": "COME, SIT DOWN.", "speaker": "Old woman"},
+    ],
+    "characters": [
+        {"name": "Guard", "gender": "male", "age": "adult", "looks": "helmet"},
+        {"name": "Anna", "gender": "female", "age": "young", "looks": "braid"},
+        {"name": "Old woman", "gender": "female", "age": "old", "looks": "shawl"},
+    ],
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        image, question = body["contents"][0]["parts"]
+        wrong = []
+        if self.headers.get("x-goog-api-key") != sys.argv[2]:
+            wrong.append("key")
+        if not base64.b64decode(image["inline_data"]["data"]).startswith(b"\xff\xd8"):
+            wrong.append("image")
+        if image["inline_data"]["mime_type"] != "image/jpeg":
+            wrong.append("type")
+        if '"Test manga"' not in question["text"]:
+            wrong.append("title")
+        knows = " and told of the guard" if "- Guard: male, adult, helmet" in question["text"] else ""
+        with open(sys.argv[3], "a") as asked:
+            asked.write("asked " + ("wrongly: " + " ".join(wrong) if wrong else "well") + knows + "\n")
+
+        written = "```json\n" + json.dumps(ANSWER) + "\n```"
+        reply = json.dumps({"candidates": [{"content": {"parts": [{"text": written}]}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(reply)))
+        self.end_headers()
+        self.wfile.write(reply)
+
+    def log_message(self, *args):
+        pass
+
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PYTHON
+)
+
+# Each character is read in a voice of their own, with the stand-in above as the director
+director() {
+    local asked="$OUT/director-asked.txt" server
+    : > "$asked"
+    python3 -c "$DIRECTOR_SERVER" "$DIRECTOR_PORT" "$DIRECTOR_KEY" "$asked" < /dev/null &
+    server=$!
+    # shellcheck disable=SC2064 # the server of this run
+    trap "kill $server" EXIT
+    # The emulator reaches the machine it runs on at this address
+    open_test_screen 1 --es director_key "$DIRECTOR_KEY" --es director_url "http://10.0.2.2:$DIRECTOR_PORT/"
+    wait_for 60 'the director to read a page' log_has 'Director read a page'
+    toggle 'the reading button' "$SEL_READING"
+    is_on || fail 'Reading was on before it was turned on'
+    wait_for 300 'the voice of the guard' log_has 'Neural voice made .* as am_michael'
+    wait_for 300 'the voice of the girl' log_has 'Neural voice made .* as af_bella'
+    wait_for 300 'the voice of the old woman' log_has 'Neural voice made .* as af_heart'
+    log_has 'Neural voice made .* as am_fenrir' || warn 'Nothing was read in the voice of the narrator'
+    toggle 'the reading button' "$SEL_READING"
+    snap read
+
+    log "$(sort "$asked" | uniq -c | tr '\n' ';')"
+    ! grep -q wrongly "$asked" || fail 'The director was not asked the way Gemini expects'
+    grep -q 'told of the guard' "$asked" || fail 'The director was not told who was met on the page before'
+    ! log_has 'Director (was refused|couldn.t be reached|failed)' || fail 'The director failed'
+    ! log_has 'Neural voice failed' || fail 'The better voice failed'
+    tap_label 20 'the menu' "$SEL_MORE"
+    wait_for 20 'the director in the menu' see "$SEL_DIRECTOR_ON"
+    snap menu
+}
+
 # There and back within a page and across two pages
 turn_pages() {
     open_test_screen 1 "$@"
@@ -683,6 +775,7 @@ run_section reading reading
 run_section better-voice better_voice
 # After the better voice, so that it is read with it
 run_section anime anime
+run_section director director
 run_section main-screen main_screen
 
 cat "$OUT/summary.md"
