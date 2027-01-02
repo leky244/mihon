@@ -18,8 +18,28 @@ data class Character(
     val formerName: String? = null,
 )
 
-/** Something said on a page and who says it. */
-data class DirectedLine(val text: String, val speaker: String, val bounds: PageRect?)
+/**
+ * The way a line is said, as its bubble and lettering show it.
+ *
+ * @property speed how fast it is said, 1 being the usual.
+ * @property volume how loud it is, from 0 to 1.
+ */
+enum class Delivery(val speed: Float, val volume: Float) {
+    NORMAL(speed = 1f, volume = 0.8f),
+    SHOUT(speed = 1.12f, volume = 1f),
+    WHISPER(speed = 0.9f, volume = 0.4f),
+
+    /** Not said at all, which an echo tells apart from what is. */
+    THOUGHT(speed = 0.95f, volume = 0.6f),
+}
+
+/** Something said on a page, who says it and how. */
+data class DirectedLine(
+    val text: String,
+    val speaker: String,
+    val bounds: PageRect?,
+    val delivery: Delivery = Delivery.NORMAL,
+)
 
 /** What a vision model made of a page: its panels in reading order and who says what. */
 class PageDirection(
@@ -45,15 +65,19 @@ object Director {
     private val TASK = """
         Reply with JSON only, in this shape:
         {"panels":[{"box_2d":[ymin,xmin,ymax,xmax]}],
-        "lines":[{"box_2d":[ymin,xmin,ymax,xmax],"text":"...","speaker":"..."}],
+        "lines":[{"box_2d":[ymin,xmin,ymax,xmax],"text":"...","speaker":"...","how":"normal|shout|whisper|thought"}],
         "characters":[{"name":"...","was":"...","gender":"male|female|unknown","age":"child|young|adult|old","looks":"..."}]}
 
         panels: every panel of the page in the order it is read, each with the box around its whole frame. A picture that takes the whole page is one panel.
         lines: everything that is said, thought or narrated, in the order it is read: the text of each speech bubble, thought bubble and narration box exactly as printed, with the box around its lettering. Leave out sound effects, signs and page numbers.
         speaker: who says the line. Use the character's real name from the story when you know it, otherwise a short description such as "Waiter" or "Girl with glasses". Keep to one name for one person. Use "$NARRATOR" for narration boxes.
+        how: the way the line is said, judged from its bubble and lettering: "shout" for a jagged bubble or large bold letters, "whisper" for a dashed bubble or small letters, "thought" for a thought bubble and for what someone only thinks, otherwise "normal".
         characters: everyone who speaks on this page, named as in speaker, with what they look like in a few words. Set "was" only when someone from the list of characters met so far now has a real name: the name they had in that list.
         Every box_2d is normalised to 0-1000.
     """.trimIndent()
+
+    /** Changes with what is asked, so that an answer to an earlier question isn't taken for one to this. */
+    val question = TASK.hashCode()
 
     fun prompt(title: String, rightToLeft: Boolean, known: List<Character>): String = buildString {
         val direction = if (rightToLeft) "right to left" else "left to right"
@@ -93,7 +117,7 @@ object Director {
         return panels.indices.sortedBy { places[it] }.map { panels[it] }
     }
 
-    /** Names the speaker of each bubble that is one of the model's [lines]. */
+    /** Says who speaks each bubble that is one of the model's [lines], and how. */
     fun attribute(bubblesByPanel: List<List<SpeechBubble>>, lines: List<DirectedLine>): List<List<SpeechBubble>> {
         val bubbles = bubblesByPanel.flatten()
         val matches = bubbles.indices
@@ -113,7 +137,10 @@ object Director {
 
         var index = 0
         return bubblesByPanel.map { panel ->
-            panel.map { bubble -> bubble.copy(speaker = lineOfBubble[index++]?.let { lines[it].speaker }) }
+            panel.map { bubble ->
+                val line = lineOfBubble[index++]?.let { lines[it] }
+                if (line == null) bubble else bubble.copy(speaker = line.speaker, delivery = line.delivery)
+            }
         }
     }
 

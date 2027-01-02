@@ -14,8 +14,8 @@ class DirectorAnswerTest {
         {
           "panels": [{"box_2d": [0, 500, 500, 1000]}, {"box_2d": [0, 0, 500, 500]}, {"box_2d": [1, 2]}],
           "lines": [
-            {"box_2d": [100, 600, 200, 900], "text": " Where were you? ", "speaker": "Touka"},
-            {"box_2d": null, "text": "It was raining that night.", "speaker": ""},
+            {"box_2d": [100, 600, 200, 900], "text": " Where were you? ", "speaker": "Touka", "how": "Shout"},
+            {"box_2d": null, "text": "It was raining that night.", "speaker": "", "how": "sung"},
             {"text": "  ", "speaker": "Kaneki"}
           ],
           "characters": [
@@ -68,11 +68,11 @@ class DirectorAnswerTest {
     }
 
     @Test
-    fun `lines keep their speaker and those without one are the narrator's`() {
+    fun `lines keep their speaker and how they are said, and those without a speaker are the narrator's`() {
         val direction = DirectorAnswer.read(answer, width = 800, height = 1200)!!
 
         val expected = listOf(
-            DirectedLine("Where were you?", "Touka", PageRect(480, 120, 720, 240)),
+            DirectedLine("Where were you?", "Touka", PageRect(480, 120, 720, 240), Delivery.SHOUT),
             DirectedLine("It was raining that night.", Director.NARRATOR, null),
         )
         assertEquals(expected, direction.lines)

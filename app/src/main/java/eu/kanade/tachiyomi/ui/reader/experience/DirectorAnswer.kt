@@ -68,6 +68,8 @@ object DirectorAnswer {
                     text = line.text.trim(),
                     speaker = line.speaker.trim().ifEmpty { Director.NARRATOR },
                     bounds = Director.toRect(line.box, width, height),
+                    delivery = Delivery.entries.firstOrNull { it.name.equals(line.how, ignoreCase = true) }
+                        ?: Delivery.NORMAL,
                 )
             },
             characters = page.characters.map { person ->
@@ -111,6 +113,7 @@ object DirectorAnswer {
         @SerialName("box_2d") val box: List<Float> = emptyList(),
         val text: String = "",
         val speaker: String = "",
+        val how: String = "",
     )
 
     @Serializable

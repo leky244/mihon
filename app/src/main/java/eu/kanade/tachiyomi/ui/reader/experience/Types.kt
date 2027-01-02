@@ -31,7 +31,12 @@ data class TextBlock(val text: String, val bounds: PageRect)
  *
  * @property speaker who says it, or null if that isn't known.
  */
-data class SpeechBubble(val text: String, val bounds: PageRect, val speaker: String? = null)
+data class SpeechBubble(
+    val text: String,
+    val bounds: PageRect,
+    val speaker: String? = null,
+    val delivery: Delivery = Delivery.NORMAL,
+)
 
-/** A sentence to say and the voice that says it. */
-data class SpokenLine(val text: String, val voice: String)
+/** A sentence to say, the voice that says it and the way it is said. */
+data class SpokenLine(val text: String, val voice: String, val delivery: Delivery = Delivery.NORMAL)

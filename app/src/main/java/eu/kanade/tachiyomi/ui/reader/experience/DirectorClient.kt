@@ -82,7 +82,7 @@ class DirectorClient(
      */
     fun start(bitmap: Bitmap, rightToLeft: Boolean): Deferred<PageDirection?> = scope.async {
         val image = jpeg(bitmap)
-        val kept = File(answers, "${sha256(image)}.json")
+        val kept = File(answers, "${sha256(image)}-${Director.question}.json")
         turn.withLock {
             val direction = if (kept.exists()) {
                 DirectorAnswer.read(kept.readText(), bitmap.width, bitmap.height)

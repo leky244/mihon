@@ -211,7 +211,7 @@ fun ExperienceScreen(
     }
 
     fun lineOf(bubble: SpeechBubble): SpokenLine {
-        return SpokenLine(bubble.text, director?.cast?.voiceOf(bubble.speaker) ?: Cast.NARRATOR)
+        return SpokenLine(bubble.text, director?.cast?.voiceOf(bubble.speaker) ?: Cast.NARRATOR, bubble.delivery)
     }
 
     // The chapter it was opened on starts where the reader was, later ones at the beginning

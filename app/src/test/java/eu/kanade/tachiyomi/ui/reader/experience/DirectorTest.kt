@@ -123,6 +123,19 @@ class DirectorTest {
     }
 
     @Test
+    fun `a bubble is said the way its line is`() {
+        val bubbles = listOf(listOf(bubble("Get out!"), bubble("Why me..."), bubble("Chapter 12")))
+        val lines = listOf(
+            line("GET OUT!", "Touka").copy(delivery = Delivery.SHOUT),
+            line("Why me...", "Kaneki").copy(delivery = Delivery.THOUGHT),
+        )
+
+        val deliveries = Director.attribute(bubbles, lines).single().map { it.delivery }
+
+        assertEquals(listOf(Delivery.SHOUT, Delivery.THOUGHT, Delivery.NORMAL), deliveries)
+    }
+
+    @Test
     fun `a bubble that is no line of the model has no speaker`() {
         val bubbles = listOf(bubble("Good morning."), bubble("Chapter 12"))
 

@@ -149,22 +149,24 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         // Loading happens only once, so it doesn't count towards the speed
         val startedAt = SystemClock.elapsedRealtime()
         val voiceStyles = stylesOf(line.voice)
-        val parts = phonemes.map { run(it, voiceStyles, openedSession) }
+        val parts = phonemes.map { run(it, voiceStyles, line.delivery.speed, openedSession) }
         val samples = ShortArray(parts.sumOf { it.size })
         var position = 0
         for (part in parts) {
             part.copyInto(samples, position)
             position += part.size
         }
-        val length = samples.size * 1000L / SAMPLE_RATE
+        val speech = Delivered.shape(samples, line.delivery, SAMPLE_RATE)
+        val length = speech.size * 1000L / SAMPLE_RATE
         val duration = SystemClock.elapsedRealtime() - startedAt
-        logcat(LogPriority.INFO) { "Neural voice made $length ms in $duration ms as ${line.voice}" }
+        val manner = line.delivery.name.lowercase()
+        logcat(LogPriority.INFO) { "Neural voice made $length ms in $duration ms as ${line.voice} $manner" }
         if (length > 0) {
             madeMillis += length
             makingMillis += duration.coerceAtLeast(1)
             mutableSpeed.value = madeMillis.toFloat() / makingMillis
         }
-        return samples
+        return speech
     }
 
     /** Cuts what is too long for the model after a sentence, or else between words. */
@@ -192,7 +194,7 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
         FloatArray(mixed.first().size) { index -> mixed.sumOf { it[index].toDouble() }.toFloat() / mixed.size }
     }
 
-    private fun run(phonemes: String, voiceStyles: FloatArray, openedSession: OrtSession): ShortArray {
+    private fun run(phonemes: String, voiceStyles: FloatArray, speed: Float, openedSession: OrtSession): ShortArray {
         val tokens = phonemes.mapNotNull { TOKENS[it] }
         val input = LongArray(tokens.size + 2)
         tokens.forEachIndexed { index, token -> input[index + 1] = token.toLong() }
@@ -206,7 +208,7 @@ class NeuralVoice(context: Context, client: OkHttpClient) : Closeable {
             "input_ids" to
                 OnnxTensor.createTensor(environment, LongBuffer.wrap(input), longArrayOf(1, input.size.toLong())),
             "style" to tensor(style, 1, STYLE_SIZE.toLong()),
-            "speed" to tensor(floatArrayOf(1f), 1),
+            "speed" to tensor(floatArrayOf(speed), 1),
         )
         try {
             openedSession.run(inputs).use { result ->
