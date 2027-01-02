@@ -26,6 +26,8 @@ SEL_DIRECTOR_ON='^AI režisér: zapnutý$'
 SEL_DIRECTOR_OFF='^AI režisér: hlasy postav$'
 SEL_DIRECTOR_KEY='^Klíč Gemini API$'
 SEL_SAVE='^Uložit$'
+SEL_CAST='^Hlasy postav$'
+SEL_DONE='^Hotovo$'
 SEL_VOICE_SPEED='^Hlas vzniká [0-9]+,[0-9]× (rychleji|pomaleji), než mluví$'
 SEL_PANELS='^Hledání oken: [0-9]+ ms na stránku$'
 SEL_DETECTION='^Hledání bublin: [0-9]+ ms na stránku$'
@@ -541,19 +543,19 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ANSWER = {
     "panels": [],
     "lines": [
-        {"text": "HE IS NOT A BENEVOLENT KING!", "speaker": "Guard"},
+        {"text": "HE IS NOT A BENEVOLENT KING!", "speaker": "Guard", "how": "shout"},
         {"text": "THEN WE MUST LEAVE BEFORE MORNING.", "speaker": "Anna"},
-        {"text": "DO YOU HEAR THAT? SOMEONE IS COMING.", "speaker": "Anna"},
+        {"text": "DO YOU HEAR THAT? SOMEONE IS COMING.", "speaker": "Anna", "how": "whisper"},
         {"text": "QUIET! PUT OUT THE LIGHT.", "speaker": "Guard"},
         {"text": "WE RAN ALL NIGHT AND NOBODY FOLLOWED US.", "speaker": "Narrator"},
         {"text": "ARE YOU HURT?", "speaker": "Guard"},
-        {"text": "ONLY A LITTLE.", "speaker": "Anna"},
+        {"text": "ONLY A LITTLE.", "speaker": "Anna", "how": "thought"},
         {"text": "COME, SIT DOWN.", "speaker": "Old woman"},
     ],
     "characters": [
-        {"name": "Guard", "gender": "male", "age": "adult", "looks": "helmet"},
-        {"name": "Anna", "gender": "female", "age": "young", "looks": "braid"},
-        {"name": "Old woman", "gender": "female", "age": "old", "looks": "shawl"},
+        {"name": "Guard", "gender": "male", "age": "adult", "voice": "low", "looks": "helmet"},
+        {"name": "Anna", "gender": "female", "age": "young", "voice": "high", "looks": "braid"},
+        {"name": "Old woman", "gender": "female", "age": "old", "voice": "low", "looks": "shawl"},
     ],
 }
 
@@ -610,10 +612,12 @@ director() {
     wait_for 60 'the director to read a page' log_has 'Director read a page'
     toggle 'the reading button' "$SEL_READING"
     is_on || fail 'Reading was on before it was turned on'
-    wait_for 300 'the voice of the guard' log_has 'Neural voice made .* as am_michael'
-    wait_for 300 'the voice of the girl' log_has 'Neural voice made .* as af_bella'
-    wait_for 300 'the voice of the old woman' log_has 'Neural voice made .* as af_heart'
-    log_has 'Neural voice made .* as am_fenrir' || warn 'Nothing was read in the voice of the narrator'
+    # A deep voice for the guard, a high and lively one for the girl and a low and calm one for the old woman
+    wait_for 300 'the guard to shout' log_has 'Neural voice made .* as am_onyx shout'
+    wait_for 300 'the girl to whisper' log_has 'Neural voice made .* as af_heart whisper'
+    wait_for 300 'the girl to think' log_has 'Neural voice made .* as af_heart thought'
+    wait_for 300 'the voice of the old woman' log_has 'Neural voice made .* as af_alloy normal'
+    log_has 'Neural voice made .* as am_fenrir normal' || warn 'Nothing was read in the voice of the narrator'
     toggle 'the reading button' "$SEL_READING"
     snap read
 
@@ -622,6 +626,18 @@ director() {
     grep -q 'told of the guard' "$asked" || fail 'The director was not told who was met on the page before'
     ! log_has 'Director (was refused|couldn.t be reached|failed)' || fail 'The director failed'
     ! log_has 'Neural voice failed' || fail 'The better voice failed'
+
+    # Another voice is heard and chosen for the guard
+    tap_label 20 'the menu' "$SEL_MORE"
+    tap_label 20 'the voices of characters in the menu' "$SEL_CAST"
+    tap_label 20 'the guard in the cast' '^Guard · am_onyx$'
+    tap_label 20 'the button that plays another voice' '^Přehrát bm_lewis$'
+    wait_for 120 'the other voice to be heard' log_has 'Neural voice made .* as bm_lewis normal'
+    snap voices
+    tap_label 20 'the other voice' '^bm_lewis · '
+    wait_for 20 'the guard with the other voice' see '^Guard · bm_lewis$'
+    snap cast
+    tap_label 20 'the button that closes the cast' "$SEL_DONE"
     tap_label 20 'the menu' "$SEL_MORE"
     wait_for 20 'the director in the menu' see "$SEL_DIRECTOR_ON"
     snap menu
